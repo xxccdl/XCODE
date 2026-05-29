@@ -10,6 +10,12 @@ export enum TokenType {
   TRUE = 'TRUE',
   FALSE = 'FALSE',
   NULL = 'NULL',
+  CLASS = 'CLASS',
+  NEW = 'NEW',
+  THIS = 'THIS',
+  IMPORT = 'IMPORT',
+  FROM = 'FROM',
+  EXPORT = 'EXPORT',
 
   IDENTIFIER = 'IDENTIFIER',
   NUMBER = 'NUMBER',
@@ -67,4 +73,10 @@ export const KEYWORDS: Record<string, TokenType> = {
   'true': TokenType.TRUE,
   'false': TokenType.FALSE,
   'null': TokenType.NULL,
+  'class': TokenType.CLASS,
+  'new': TokenType.NEW,
+  'this': TokenType.THIS,
+  'import': TokenType.IMPORT,
+  'from': TokenType.FROM,
+  'export': TokenType.EXPORT,
 };

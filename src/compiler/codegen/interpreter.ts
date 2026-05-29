@@ -3,11 +3,13 @@ import { Program, Statement, Expression, LetStatement, ExpressionStatement,
   FunctionDeclaration, FunctionExpression, ReturnStatement, IfStatement, WhileStatement,
   ForStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
   IndexExpression, AssignmentExpression, Identifier, NumberLiteral, StringLiteral,
-  BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression } from '../parser/ast';
+  BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression,
+  XType } from '../parser/ast';
 import { RuntimeValue, XNumber, XString, XBoolean, XNull, XList, XObject,
   XFunction, XBuiltinFunction, ValueType, isTruthy, valuesEqual } from '../../runtime/values';
 import { Environment } from '../../runtime/environment';
 import { registerBuiltins } from '../../runtime/builtins/index';
+import { typeToString } from '../semantic/analyzer';
 
 export class Interpreter {
   private globalEnv: Environment;
@@ -43,6 +45,10 @@ export class Interpreter {
     switch (stmt.kind) {
       case 'LetStatement': {
         const value = this.evalExpression(stmt.value);
+        // Runtime type validation if type annotation is present
+        if (stmt.typeAnnotation) {
+          this.validateType(value, stmt.typeAnnotation, stmt.name.value);
+        }
         this.env.define(stmt.name.value, value);
         return value;
       }
@@ -107,6 +113,53 @@ export class Interpreter {
     }
     this.env = prevEnv;
     return result;
+  }
+
+  /**
+   * Map a RuntimeValue to its corresponding XType at runtime.
+   */
+  private runtimeTypeOf(value: RuntimeValue): string {
+    if (value instanceof XNumber) return 'Number';
+    if (value instanceof XString) return 'String';
+    if (value instanceof XBoolean) return 'Boolean';
+    if (value instanceof XNull) return 'Null';
+    if (value instanceof XList) return 'List';
+    if (value instanceof XObject) return 'Object';
+    if (value instanceof XFunction || value instanceof XBuiltinFunction) return 'Function';
+    return 'Any';
+  }
+
+  /**
+   * Validate that a runtime value matches the declared type annotation.
+   * Throws a descriptive error if there is a type mismatch.
+   */
+  private validateType(value: RuntimeValue, typeAnnotation: XType, varName: string): void {
+    const actualTypeName = this.runtimeTypeOf(value);
+
+    // Null is assignable to any annotated type
+    if (value instanceof XNull) return;
+
+    const isCompatible = (expected: XType, actual: string): boolean => {
+      if (expected.kind === 'AnyType') return true;
+      switch (expected.kind) {
+        case 'NumberType': return actual === 'Number';
+        case 'StringType': return actual === 'String';
+        case 'BooleanType': return actual === 'Boolean';
+        case 'NullType': return actual === 'Null';
+        case 'ListType': return actual === 'List';
+        case 'ObjectType': return actual === 'Object';
+        case 'FunctionType': return actual === 'Function';
+        case 'CustomType':
+          // Custom types are treated as Object
+          return actual === 'Object';
+      }
+    };
+
+    if (!isCompatible(typeAnnotation, actualTypeName)) {
+      throw new Error(
+        `运行时类型错误: 变量 '${varName}' 声明类型为 ${typeToString(typeAnnotation)}，但赋值为 ${actualTypeName} 类型`
+      );
+    }
   }
 
   private evalExpression(expr: Expression): RuntimeValue {

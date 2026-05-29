@@ -1,0 +1,334 @@
+import {
+  Program, Statement, Expression, XType,
+  LetStatement, ExpressionStatement, FunctionDeclaration, FunctionExpression,
+  ReturnStatement, IfStatement, WhileStatement, ForStatement, BlockStatement,
+  Identifier, NumberLiteral, StringLiteral, BooleanLiteral, NullLiteral,
+  ListLiteral, InfixExpression, PrefixExpression, CallExpression,
+  AssignmentExpression,
+} from '../parser/ast';
+
+export interface CompilerError {
+  message: string;
+  line: number;
+}
+
+class TypeEnv {
+  private variables: Map<string, XType> = new Map();
+  private funcs: Map<string, { paramTypes: XType[]; returnType: XType }> = new Map();
+  private parent: TypeEnv | null;
+
+  constructor(parent?: TypeEnv) {
+    this.parent = parent || null;
+  }
+
+  define(name: string, type: XType): void {
+    this.variables.set(name, type);
+  }
+
+  defineFunc(name: string, paramTypes: XType[], returnType: XType): void {
+    this.funcs.set(name, { paramTypes, returnType });
+  }
+
+  lookup(name: string): XType | undefined {
+    if (this.variables.has(name)) return this.variables.get(name)!;
+    if (this.parent) return this.parent.lookup(name);
+    return undefined;
+  }
+
+  lookupFunc(name: string): { paramTypes: XType[]; returnType: XType } | undefined {
+    if (this.funcs.has(name)) return this.funcs.get(name)!;
+    if (this.parent) return this.parent.lookupFunc(name);
+    return undefined;
+  }
+
+  child(): TypeEnv {
+    return new TypeEnv(this);
+  }
+}
+
+export class TypeChecker {
+  private env: TypeEnv;
+  private errors: CompilerError[] = [];
+
+  constructor() {
+    this.env = new TypeEnv();
+  }
+
+  check(program: Program): CompilerError[] {
+    this.errors = [];
+    this.env = new TypeEnv();
+
+    // First pass: register all function signatures
+    for (const stmt of program.body) {
+      if (stmt.kind === 'FunctionDeclaration') {
+        this.registerFunction(stmt);
+      }
+    }
+
+    // Second pass: check all statements
+    for (const stmt of program.body) {
+      this.checkStatement(stmt);
+    }
+
+    return this.errors;
+  }
+
+  private registerFunction(stmt: FunctionDeclaration): void {
+    const paramTypes = stmt.params.map(p => p.typeAnnotation || { kind: 'AnyType' as const });
+    const returnType = stmt.returnType || { kind: 'AnyType' as const };
+    this.env.defineFunc(stmt.name.value, paramTypes, returnType);
+  }
+
+  private checkStatement(stmt: Statement): void {
+    switch (stmt.kind) {
+      case 'LetStatement': this.checkLetStatement(stmt); break;
+      case 'ExpressionStatement': this.checkExpression(stmt.expression); break;
+      case 'FunctionDeclaration': this.checkFunctionDeclaration(stmt); break;
+      case 'ReturnStatement': this.checkReturnStatement(stmt); break;
+      case 'IfStatement': this.checkIfStatement(stmt); break;
+      case 'WhileStatement': this.checkWhileStatement(stmt); break;
+      case 'ForStatement': this.checkForStatement(stmt); break;
+      case 'BlockStatement': this.checkBlockStatement(stmt); break;
+    }
+  }
+
+  private checkLetStatement(stmt: LetStatement): void {
+    const valueType = this.inferType(stmt.value);
+    if (stmt.typeAnnotation) {
+      if (!this.typesCompatible(stmt.typeAnnotation, valueType)) {
+        this.errors.push({
+          message: `类型不匹配: 变量 '${stmt.name.value}' 声明为 ${typeToString(stmt.typeAnnotation)}，但赋值为 ${typeToString(valueType)}`,
+          line: 0,
+        });
+      }
+    }
+    // Record the variable type in the environment
+    this.env.define(stmt.name.value, stmt.typeAnnotation || valueType);
+  }
+
+  private checkFunctionDeclaration(stmt: FunctionDeclaration): void {
+    const savedEnv = this.env;
+    this.env = this.env.child();
+
+    // Define parameters in the function scope
+    for (const param of stmt.params) {
+      this.env.define(param.value, param.typeAnnotation || { kind: 'AnyType' as const });
+    }
+
+    // Store declared return type for return statement checking
+    const declaredReturnType = stmt.returnType || { kind: 'AnyType' as const };
+
+    // Check function body
+    for (const bodyStmt of stmt.body) {
+      this.checkStatementWithReturn(bodyStmt, declaredReturnType);
+    }
+
+    this.env = savedEnv;
+  }
+
+  private checkStatementWithReturn(stmt: Statement, expectedReturnType: XType): void {
+    if (stmt.kind === 'ReturnStatement' && stmt.value) {
+      const actualType = this.inferType(stmt.value);
+      if (!this.typesCompatible(expectedReturnType, actualType)) {
+        this.errors.push({
+          message: `函数返回类型不匹配: 期望 ${typeToString(expectedReturnType)}，但返回了 ${typeToString(actualType)}`,
+          line: 0,
+        });
+      }
+    } else if (stmt.kind === 'IfStatement') {
+      this.checkExpression(stmt.condition);
+      for (const s of stmt.consequence) this.checkStatementWithReturn(s, expectedReturnType);
+      if (stmt.alternative) {
+        for (const s of stmt.alternative) this.checkStatementWithReturn(s, expectedReturnType);
+      }
+    } else if (stmt.kind === 'WhileStatement') {
+      this.checkExpression(stmt.condition);
+      for (const s of stmt.body) this.checkStatementWithReturn(s, expectedReturnType);
+    } else if (stmt.kind === 'ForStatement') {
+      this.checkExpression(stmt.iterable);
+      const loopEnv = this.env.child();
+      const saved = this.env;
+      this.env = loopEnv;
+      this.env.define(stmt.variable.value, { kind: 'AnyType' as const });
+      for (const s of stmt.body) this.checkStatementWithReturn(s, expectedReturnType);
+      this.env = saved;
+    } else if (stmt.kind === 'BlockStatement') {
+      for (const s of stmt.body) this.checkStatementWithReturn(s, expectedReturnType);
+    } else {
+      this.checkStatement(stmt);
+    }
+  }
+
+  private checkReturnStatement(stmt: ReturnStatement): void {
+    if (stmt.value) {
+      this.inferType(stmt.value);
+    }
+  }
+
+  private checkIfStatement(stmt: IfStatement): void {
+    this.checkExpression(stmt.condition);
+    for (const s of stmt.consequence) this.checkStatement(s);
+    if (stmt.alternative) {
+      for (const s of stmt.alternative) this.checkStatement(s);
+    }
+  }
+
+  private checkWhileStatement(stmt: WhileStatement): void {
+    this.checkExpression(stmt.condition);
+    for (const s of stmt.body) this.checkStatement(s);
+  }
+
+  private checkForStatement(stmt: ForStatement): void {
+    this.checkExpression(stmt.iterable);
+    const loopEnv = this.env.child();
+    const saved = this.env;
+    this.env = loopEnv;
+    this.env.define(stmt.variable.value, { kind: 'AnyType' as const });
+    for (const s of stmt.body) this.checkStatement(s);
+    this.env = saved;
+  }
+
+  private checkBlockStatement(stmt: BlockStatement): void {
+    const blockEnv = this.env.child();
+    const saved = this.env;
+    this.env = blockEnv;
+    for (const s of stmt.body) this.checkStatement(s);
+    this.env = saved;
+  }
+
+  private checkExpression(expr: Expression, expectedType?: XType): void {
+    // Currently validates type for specific expression cases
+    if (expr.kind === 'CallExpression') {
+      this.checkCallExpression(expr);
+    }
+    if (expectedType) {
+      const actualType = this.inferType(expr);
+      if (!this.typesCompatible(expectedType, actualType)) {
+        this.errors.push({
+          message: `表达式类型不匹配: 期望 ${typeToString(expectedType)}，实际为 ${typeToString(actualType)}`,
+          line: 0,
+        });
+      }
+    } else {
+      this.inferType(expr);
+    }
+  }
+
+  private checkCallExpression(expr: CallExpression): void {
+    if (expr.callee.kind === 'Identifier') {
+      const funcInfo = this.env.lookupFunc(expr.callee.value);
+      if (funcInfo) {
+        for (let i = 0; i < expr.args.length; i++) {
+          const argType = this.inferType(expr.args[i]);
+          const paramType = funcInfo.paramTypes[i] || { kind: 'AnyType' as const };
+          if (!this.typesCompatible(paramType, argType)) {
+            this.errors.push({
+              message: `函数 '${expr.callee.value}' 参数 ${i + 1} 类型不匹配: 期望 ${typeToString(paramType)}，实际为 ${typeToString(argType)}`,
+              line: 0,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  inferType(expr: Expression): XType {
+    switch (expr.kind) {
+      case 'NumberLiteral': return { kind: 'NumberType' };
+      case 'StringLiteral': return { kind: 'StringType' };
+      case 'BooleanLiteral': return { kind: 'BooleanType' };
+      case 'NullLiteral': return { kind: 'NullType' };
+      case 'ListLiteral': {
+        if (expr.elements.length > 0) {
+          const elemType = this.inferType(expr.elements[0]);
+          return { kind: 'ListType', elementType: elemType };
+        }
+        return { kind: 'ListType', elementType: { kind: 'AnyType' } };
+      }
+      case 'Identifier': {
+        const lookup = this.env.lookup(expr.value);
+        if (lookup) return lookup;
+        // For builtins and functions, return AnyType
+        return { kind: 'AnyType' };
+      }
+      case 'InfixExpression': {
+        const leftType = this.inferType(expr.left);
+        const rightType = this.inferType(expr.right);
+        switch (expr.operator) {
+          case '+':
+            if (leftType.kind === 'StringType' || rightType.kind === 'StringType') {
+              return { kind: 'StringType' };
+            }
+            return { kind: 'NumberType' };
+          case '-': case '*': case '/': case '%':
+            return { kind: 'NumberType' };
+          case '==': case '!=': case '>': case '<': case '>=': case '<=':
+          case '&&': case '||':
+            return { kind: 'BooleanType' };
+          default:
+            return { kind: 'AnyType' };
+        }
+      }
+      case 'PrefixExpression': {
+        const rightType = this.inferType(expr.right);
+        switch (expr.operator) {
+          case '-': return { kind: 'NumberType' };
+          case '!': return { kind: 'BooleanType' };
+          default: return rightType;
+        }
+      }
+      case 'CallExpression': {
+        if (expr.callee.kind === 'Identifier') {
+          const funcInfo = this.env.lookupFunc(expr.callee.value);
+          if (funcInfo) return funcInfo.returnType;
+        }
+        return { kind: 'AnyType' };
+      }
+      case 'FunctionExpression': {
+        if (expr.returnType) return expr.returnType;
+        return { kind: 'FunctionType', paramTypes: [], returnType: { kind: 'AnyType' } };
+      }
+      case 'AssignmentExpression': {
+        return this.inferType(expr.value);
+      }
+      default:
+        return { kind: 'AnyType' };
+    }
+  }
+
+  typesCompatible(expected: XType, actual: XType): boolean {
+    // AnyType accepts everything
+    if (expected.kind === 'AnyType' || actual.kind === 'AnyType') return true;
+
+    // Exact match
+    if (expected.kind === actual.kind) {
+      if (expected.kind === 'ListType' && actual.kind === 'ListType') {
+        return this.typesCompatible(expected.elementType, actual.elementType);
+      }
+      if (expected.kind === 'CustomType' && actual.kind === 'CustomType') {
+        return expected.name === actual.name;
+      }
+      return true;
+    }
+
+    // Allow null to be assigned to any reference type
+    if (actual.kind === 'NullType') return true;
+
+    return false;
+  }
+}
+
+export function typeToString(t: XType): string {
+  switch (t.kind) {
+    case 'NumberType': return 'Number';
+    case 'StringType': return 'String';
+    case 'BooleanType': return 'Boolean';
+    case 'NullType': return 'Null';
+    case 'AnyType': return 'Any';
+    case 'ListType': return `List<${typeToString(t.elementType)}>`;
+    case 'ObjectType': return 'Object';
+    case 'FunctionType':
+      return `(${t.paramTypes.map(typeToString).join(', ')}) => ${typeToString(t.returnType)}`;
+    case 'CustomType': return t.name;
+  }
+}

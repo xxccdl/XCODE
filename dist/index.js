@@ -67,7 +67,13 @@ var KEYWORDS = {
   "return": "RETURN" /* RETURN */,
   "true": "TRUE" /* TRUE */,
   "false": "FALSE" /* FALSE */,
-  "null": "NULL" /* NULL */
+  "null": "NULL" /* NULL */,
+  "class": "CLASS" /* CLASS */,
+  "new": "NEW" /* NEW */,
+  "this": "THIS" /* THIS */,
+  "import": "IMPORT" /* IMPORT */,
+  "from": "FROM" /* FROM */,
+  "export": "EXPORT" /* EXPORT */
 };
 
 // src/compiler/lexer/tokenizer.ts
@@ -402,10 +408,16 @@ var Parser = class {
   parseLetStatement() {
     this.nextToken();
     const name = { kind: "Identifier", value: this.currentToken.lexeme };
-    this.expectPeek("EQUALS" /* EQUALS */);
+    this.nextToken();
+    let typeAnnotation;
+    if (this.currentToken.type === "COLON" /* COLON */) {
+      this.nextToken();
+      typeAnnotation = this.parseTypeAnnotation();
+    }
+    this.expectCurrent("EQUALS" /* EQUALS */);
     this.nextToken();
     const value = this.parseExpression(0 /* LOWEST */);
-    return { kind: "LetStatement", name, value };
+    return { kind: "LetStatement", name, value, typeAnnotation };
   }
   parseReturnStatement() {
     this.nextToken();
@@ -422,10 +434,16 @@ var Parser = class {
     const name = { kind: "Identifier", value: this.currentToken.lexeme };
     this.expectPeek("LPAREN" /* LPAREN */);
     const params = this.parseFunctionParams();
-    this.expectPeek("LBRACE" /* LBRACE */);
+    this.nextToken();
+    let returnType;
+    if (this.currentToken.type === "COLON" /* COLON */) {
+      this.nextToken();
+      returnType = this.parseTypeAnnotation();
+    }
+    this.expectCurrent("LBRACE" /* LBRACE */);
     this.nextToken();
     const body = this.parseBlockBody();
-    return { kind: "FunctionDeclaration", name, params, body };
+    return { kind: "FunctionDeclaration", name, params, body, returnType };
   }
   parseFunctionExpression() {
     this.nextToken();
@@ -433,22 +451,78 @@ var Parser = class {
     if (this.currentToken.type === "LPAREN" /* LPAREN */) {
       params = this.parseFunctionParams();
     }
-    this.expectPeek("LBRACE" /* LBRACE */);
     this.nextToken();
-    return { kind: "FunctionExpression", params, body: this.parseBlockBody() };
+    let returnType;
+    if (this.currentToken.type === "COLON" /* COLON */) {
+      this.nextToken();
+      returnType = this.parseTypeAnnotation();
+    }
+    this.expectCurrent("LBRACE" /* LBRACE */);
+    this.nextToken();
+    return { kind: "FunctionExpression", params, body: this.parseBlockBody(), returnType };
   }
   parseFunctionParams() {
     this.nextToken();
     const params = [];
     if (this.currentToken.type === "RPAREN" /* RPAREN */) return params;
-    params.push({ kind: "Identifier", value: this.currentToken.lexeme });
-    this.nextToken();
+    params.push(this.parseParamIdentifier());
     while (this.currentToken.type === "COMMA" /* COMMA */) {
       this.nextToken();
-      params.push({ kind: "Identifier", value: this.currentToken.lexeme });
-      this.nextToken();
+      params.push(this.parseParamIdentifier());
     }
     return params;
+  }
+  parseParamIdentifier() {
+    const ident = { kind: "Identifier", value: this.currentToken.lexeme };
+    if (this.peekToken.type === "COLON" /* COLON */) {
+      this.nextToken();
+      this.nextToken();
+      ident.typeAnnotation = this.parseTypeAnnotation();
+    } else {
+      this.nextToken();
+    }
+    return ident;
+  }
+  parseTypeAnnotation() {
+    const typeName = this.currentToken.lexeme;
+    let result;
+    switch (typeName) {
+      case "Number":
+        result = { kind: "NumberType" };
+        break;
+      case "String":
+        result = { kind: "StringType" };
+        break;
+      case "Boolean":
+        result = { kind: "BooleanType" };
+        break;
+      case "Null":
+        result = { kind: "NullType" };
+        break;
+      case "Any":
+        result = { kind: "AnyType" };
+        break;
+      case "List": {
+        if (this.peekToken.type === "LESS" /* LESS */) {
+          this.nextToken();
+          this.nextToken();
+          const elemType = this.parseTypeAnnotation();
+          this.expectCurrent("GREATER" /* GREATER */);
+          this.nextToken();
+          return { kind: "ListType", elementType: elemType };
+        }
+        result = { kind: "ListType", elementType: { kind: "AnyType" } };
+        break;
+      }
+      case "Object":
+        result = { kind: "ObjectType" };
+        break;
+      default:
+        result = { kind: "CustomType", name: typeName };
+        break;
+    }
+    this.nextToken();
+    return result;
   }
   parseBlockBody() {
     const body = [];
@@ -597,6 +671,11 @@ var Parser = class {
       return;
     }
     throw new Error(`Expected ${type} but got ${this.peekToken.type} at line ${this.peekToken.line}`);
+  }
+  expectCurrent(type) {
+    if (this.currentToken.type !== type) {
+      throw new Error(`Expected ${type} but got ${this.currentToken.type} at line ${this.currentToken.line}`);
+    }
   }
   currentPrecedence() {
     return PRECEDENCES[this.currentToken.type] || 0 /* LOWEST */;
@@ -907,6 +986,30 @@ function registerBuiltins(env) {
   registerSystem(env);
 }
 
+// src/compiler/semantic/analyzer.ts
+function typeToString(t) {
+  switch (t.kind) {
+    case "NumberType":
+      return "Number";
+    case "StringType":
+      return "String";
+    case "BooleanType":
+      return "Boolean";
+    case "NullType":
+      return "Null";
+    case "AnyType":
+      return "Any";
+    case "ListType":
+      return `List<${typeToString(t.elementType)}>`;
+    case "ObjectType":
+      return "Object";
+    case "FunctionType":
+      return `(${t.paramTypes.map(typeToString).join(", ")}) => ${typeToString(t.returnType)}`;
+    case "CustomType":
+      return t.name;
+  }
+}
+
 // src/compiler/codegen/interpreter.ts
 var Interpreter = class {
   globalEnv;
@@ -938,6 +1041,9 @@ var Interpreter = class {
     switch (stmt.kind) {
       case "LetStatement": {
         const value = this.evalExpression(stmt.value);
+        if (stmt.typeAnnotation) {
+          this.validateType(value, stmt.typeAnnotation, stmt.name.value);
+        }
         this.env.define(stmt.name.value, value);
         return value;
       }
@@ -1006,6 +1112,53 @@ var Interpreter = class {
     }
     this.env = prevEnv;
     return result;
+  }
+  /**
+   * Map a RuntimeValue to its corresponding XType at runtime.
+   */
+  runtimeTypeOf(value) {
+    if (value instanceof XNumber) return "Number";
+    if (value instanceof XString) return "String";
+    if (value instanceof XBoolean) return "Boolean";
+    if (value instanceof XNull) return "Null";
+    if (value instanceof XList) return "List";
+    if (value instanceof XObject) return "Object";
+    if (value instanceof XFunction || value instanceof XBuiltinFunction) return "Function";
+    return "Any";
+  }
+  /**
+   * Validate that a runtime value matches the declared type annotation.
+   * Throws a descriptive error if there is a type mismatch.
+   */
+  validateType(value, typeAnnotation, varName) {
+    const actualTypeName = this.runtimeTypeOf(value);
+    if (value instanceof XNull) return;
+    const isCompatible = (expected, actual) => {
+      if (expected.kind === "AnyType") return true;
+      switch (expected.kind) {
+        case "NumberType":
+          return actual === "Number";
+        case "StringType":
+          return actual === "String";
+        case "BooleanType":
+          return actual === "Boolean";
+        case "NullType":
+          return actual === "Null";
+        case "ListType":
+          return actual === "List";
+        case "ObjectType":
+          return actual === "Object";
+        case "FunctionType":
+          return actual === "Function";
+        case "CustomType":
+          return actual === "Object";
+      }
+    };
+    if (!isCompatible(typeAnnotation, actualTypeName)) {
+      throw new Error(
+        `\u8FD0\u884C\u65F6\u7C7B\u578B\u9519\u8BEF: \u53D8\u91CF '${varName}' \u58F0\u660E\u7C7B\u578B\u4E3A ${typeToString(typeAnnotation)}\uFF0C\u4F46\u8D4B\u503C\u4E3A ${actualTypeName} \u7C7B\u578B`
+      );
+    }
   }
   evalExpression(expr) {
     switch (expr.kind) {

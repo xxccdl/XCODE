@@ -3,6 +3,22 @@ export interface Program {
   body: Statement[];
 }
 
+// ─── Type System ───────────────────────────────────────────────
+
+export type XType = NumberType | StringType | BooleanType | ListType | ObjectType | FunctionType | NullType | AnyType | CustomType;
+
+export interface NumberType { kind: 'NumberType'; }
+export interface StringType { kind: 'StringType'; }
+export interface BooleanType { kind: 'BooleanType'; }
+export interface ListType { kind: 'ListType'; elementType: XType; }
+export interface ObjectType { kind: 'ObjectType'; }
+export interface FunctionType { kind: 'FunctionType'; paramTypes: XType[]; returnType: XType; }
+export interface NullType { kind: 'NullType'; }
+export interface AnyType { kind: 'AnyType'; }
+export interface CustomType { kind: 'CustomType'; name: string; }
+
+// ─── Statements ────────────────────────────────────────────────
+
 export type Statement =
   | LetStatement | ExpressionStatement | ReturnStatement
   | IfStatement | WhileStatement | ForStatement
@@ -18,6 +34,7 @@ export interface LetStatement {
   kind: 'LetStatement';
   name: Identifier;
   value: Expression;
+  typeAnnotation?: XType;
 }
 
 export interface ExpressionStatement {
@@ -35,12 +52,14 @@ export interface FunctionDeclaration {
   name: Identifier;
   params: Identifier[];
   body: Statement[];
+  returnType?: XType;
 }
 
 export interface FunctionExpression {
   kind: 'FunctionExpression';
   params: Identifier[];
   body: Statement[];
+  returnType?: XType;
 }
 
 export interface ReturnStatement {
@@ -105,7 +124,7 @@ export interface IndexExpression {
   index: Expression;
 }
 
-export interface Identifier { kind: 'Identifier'; value: string; }
+export interface Identifier { kind: 'Identifier'; value: string; typeAnnotation?: XType; }
 export interface NumberLiteral { kind: 'NumberLiteral'; value: number; }
 export interface StringLiteral { kind: 'StringLiteral'; value: string; }
 export interface BooleanLiteral { kind: 'BooleanLiteral'; value: boolean; }

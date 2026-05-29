@@ -5,7 +5,7 @@ import {
   FunctionDeclaration, FunctionExpression, ReturnStatement, IfStatement, WhileStatement,
   ForStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
   IndexExpression, AssignmentExpression, Identifier, NumberLiteral, StringLiteral,
-  BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression,
+  BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression, XType,
 } from './ast';
 
 type PrefixParseFn = () => Expression;
@@ -100,10 +100,19 @@ export class Parser {
   private parseLetStatement(): LetStatement {
     this.nextToken();
     const name: Identifier = { kind: 'Identifier', value: this.currentToken.lexeme };
-    this.expectPeek(TokenType.EQUALS);
+    this.nextToken();
+
+    // Optional type annotation: let x: Number = 42
+    let typeAnnotation: XType | undefined;
+    if (this.currentToken.type === TokenType.COLON) {
+      this.nextToken();
+      typeAnnotation = this.parseTypeAnnotation();
+    }
+
+    this.expectCurrent(TokenType.EQUALS);
     this.nextToken();
     const value = this.parseExpression(Precedence.LOWEST);
-    return { kind: 'LetStatement', name, value };
+    return { kind: 'LetStatement', name, value, typeAnnotation };
   }
 
   private parseReturnStatement(): ReturnStatement {
@@ -123,10 +132,18 @@ export class Parser {
     const name: Identifier = { kind: 'Identifier', value: this.currentToken.lexeme };
     this.expectPeek(TokenType.LPAREN);
     const params = this.parseFunctionParams();
-    this.expectPeek(TokenType.LBRACE);
+    // After parseFunctionParams, currentToken is RPAREN
+    this.nextToken(); // consume RPAREN
+    // Optional return type: function foo(): Number { ... }
+    let returnType: XType | undefined;
+    if (this.currentToken.type === TokenType.COLON) {
+      this.nextToken();
+      returnType = this.parseTypeAnnotation();
+    }
+    this.expectCurrent(TokenType.LBRACE);
     this.nextToken();
     const body = this.parseBlockBody();
-    return { kind: 'FunctionDeclaration', name, params, body };
+    return { kind: 'FunctionDeclaration', name, params, body, returnType };
   }
 
   private parseFunctionExpression(): FunctionExpression {
@@ -135,23 +152,84 @@ export class Parser {
     if (this.currentToken.type === TokenType.LPAREN) {
       params = this.parseFunctionParams();
     }
-    this.expectPeek(TokenType.LBRACE);
+    // After parseFunctionParams, currentToken is RPAREN
+    this.nextToken(); // consume RPAREN
+    // Optional return type: function(): Number { ... }
+    let returnType: XType | undefined;
+    if (this.currentToken.type === TokenType.COLON) {
+      this.nextToken();
+      returnType = this.parseTypeAnnotation();
+    }
+    this.expectCurrent(TokenType.LBRACE);
     this.nextToken();
-    return { kind: 'FunctionExpression', params, body: this.parseBlockBody() };
+    return { kind: 'FunctionExpression', params, body: this.parseBlockBody(), returnType };
   }
 
   private parseFunctionParams(): Identifier[] {
     this.nextToken();
     const params: Identifier[] = [];
     if (this.currentToken.type === TokenType.RPAREN) return params;
-    params.push({ kind: 'Identifier', value: this.currentToken.lexeme });
-    this.nextToken();
+
+    params.push(this.parseParamIdentifier());
+    // After parseParamIdentifier, currentToken is already at COMMA or RPAREN
+
     while (this.currentToken.type === TokenType.COMMA) {
-      this.nextToken();
-      params.push({ kind: 'Identifier', value: this.currentToken.lexeme });
-      this.nextToken();
+      this.nextToken(); // skip COMMA
+      params.push(this.parseParamIdentifier());
+      // After parseParamIdentifier, currentToken is already at COMMA or RPAREN
     }
     return params;
+  }
+
+  private parseParamIdentifier(): Identifier {
+    const ident: Identifier = { kind: 'Identifier', value: this.currentToken.lexeme };
+    // Optional param type annotation: (a: Number, b: String)
+    if (this.peekToken.type === TokenType.COLON) {
+      this.nextToken(); // consume identifier name
+      this.nextToken(); // consume COLON
+      ident.typeAnnotation = this.parseTypeAnnotation();
+      // parseTypeAnnotation already advances past type name to COMMA or RPAREN
+    } else {
+      // No type annotation, just advance past bare identifier
+      this.nextToken();
+    }
+    return ident;
+  }
+
+  private parseTypeAnnotation(): XType {
+    const typeName = this.currentToken.lexeme;
+    let result: XType;
+
+    switch (typeName) {
+      case 'Number': result = { kind: 'NumberType' }; break;
+      case 'String': result = { kind: 'StringType' }; break;
+      case 'Boolean': result = { kind: 'BooleanType' }; break;
+      case 'Null': result = { kind: 'NullType' }; break;
+      case 'Any': result = { kind: 'AnyType' }; break;
+      case 'List': {
+        // List type with optional element type: List, List<Number>, List<String>
+        if (this.peekToken.type === TokenType.LESS) {
+          this.nextToken(); // consume 'List'
+          this.nextToken(); // consume '<'
+          const elemType = this.parseTypeAnnotation();
+          // parseTypeAnnotation already consumed the element type token
+          this.expectCurrent(TokenType.GREATER);
+          this.nextToken(); // consume '>'
+          return { kind: 'ListType', elementType: elemType };
+        }
+        result = { kind: 'ListType', elementType: { kind: 'AnyType' } };
+        break;
+      }
+      case 'Object': result = { kind: 'ObjectType' }; break;
+      default:
+        // Custom type name
+        result = { kind: 'CustomType', name: typeName };
+        break;
+    }
+
+    // Advance past the type name token
+    this.nextToken();
+    return result;
   }
 
   private parseBlockBody(): Statement[] {
@@ -314,6 +392,12 @@ export class Parser {
   private expectPeek(type: TokenType): void {
     if (this.peekToken.type === type) { this.nextToken(); return; }
     throw new Error(`Expected ${type} but got ${this.peekToken.type} at line ${this.peekToken.line}`);
+  }
+
+  private expectCurrent(type: TokenType): void {
+    if (this.currentToken.type !== type) {
+      throw new Error(`Expected ${type} but got ${this.currentToken.type} at line ${this.currentToken.line}`);
+    }
   }
 
   private currentPrecedence(): Precedence {
