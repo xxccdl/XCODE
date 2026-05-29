@@ -1,0 +1,211 @@
+import { Parser } from '../parser/parser';
+import { Program, Statement, Expression, LetStatement, ExpressionStatement,
+  FunctionDeclaration, FunctionExpression, ReturnStatement, IfStatement, WhileStatement,
+  ForStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
+  IndexExpression, AssignmentExpression, Identifier, NumberLiteral, StringLiteral,
+  BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression } from '../parser/ast';
+import { RuntimeValue, XNumber, XString, XBoolean, XNull, XList, XObject,
+  XFunction, XBuiltinFunction, ValueType, isTruthy, valuesEqual } from '../../runtime/values';
+import { Environment } from '../../runtime/environment';
+import { registerBuiltins } from '../../runtime/builtins/index';
+
+export class Interpreter {
+  private globalEnv: Environment;
+  private env: Environment;
+  private parser: Parser;
+  private program: Program;
+
+  constructor(source: string) {
+    this.parser = new Parser(source);
+    this.program = this.parser.parse();
+    this.globalEnv = new Environment();
+    this.env = this.globalEnv;
+    registerBuiltins(this.globalEnv);
+  }
+
+  interpret(): RuntimeValue {
+    let result: RuntimeValue = new XNull();
+    for (const stmt of this.program.body) {
+      result = this.evalStatement(stmt);
+    }
+    return result;
+  }
+
+  interpretExpression(): RuntimeValue {
+    if (this.program.body.length === 0) return new XNull();
+    const stmt = this.program.body[0];
+    if (stmt.kind === 'LetStatement') return this.evalExpression(stmt.value);
+    if (stmt.kind === 'ExpressionStatement') return this.evalExpression(stmt.expression);
+    return this.evalStatement(stmt);
+  }
+
+  private evalStatement(stmt: Statement): RuntimeValue {
+    switch (stmt.kind) {
+      case 'LetStatement': {
+        const value = this.evalExpression(stmt.value);
+        this.env.define(stmt.name.value, value);
+        return value;
+      }
+      case 'ExpressionStatement': return this.evalExpression(stmt.expression);
+      case 'FunctionDeclaration': {
+        const fn = new XFunction(stmt.name.value, stmt.params.map(p => p.value), stmt.body, this.env);
+        this.env.define(stmt.name.value, fn);
+        return fn;
+      }
+      case 'ReturnStatement': return stmt.value ? this.evalExpression(stmt.value) : new XNull();
+      case 'IfStatement': {
+        if (isTruthy(this.evalExpression(stmt.condition))) {
+          return this.evalBlock(stmt.consequence);
+        } else if (stmt.alternative) {
+          return this.evalBlock(stmt.alternative);
+        }
+        return new XNull();
+      }
+      case 'WhileStatement': {
+        let result: RuntimeValue = new XNull();
+        while (isTruthy(this.evalExpression(stmt.condition))) {
+          result = this.evalBlock(stmt.body);
+        }
+        return result;
+      }
+      case 'ForStatement': {
+        const iterable = this.evalExpression(stmt.iterable);
+        let result: RuntimeValue = new XNull();
+        if (iterable instanceof XList) {
+          for (const elem of iterable.elements) {
+            const loopEnv = new Environment(this.env);
+            const prev = this.env; this.env = loopEnv;
+            this.env.define(stmt.variable.value, elem);
+            result = this.evalBlock(stmt.body);
+            this.env = prev;
+          }
+        } else if (stmt.iterable.kind === 'RangeExpression') {
+          const range = stmt.iterable;
+          const start = (this.evalExpression(range.start) as XNumber).value;
+          const end = (this.evalExpression(range.end) as XNumber).value;
+          for (let i = start; i <= end; i++) {
+            const loopEnv = new Environment(this.env);
+            const prev = this.env; this.env = loopEnv;
+            this.env.define(stmt.variable.value, new XNumber(i));
+            result = this.evalBlock(stmt.body);
+            this.env = prev;
+          }
+        }
+        return result;
+      }
+      default: return new XNull();
+    }
+  }
+
+  private evalBlock(stmts: Statement[]): RuntimeValue {
+    const blockEnv = new Environment(this.env);
+    const prevEnv = this.env;
+    this.env = blockEnv;
+    let result: RuntimeValue = new XNull();
+    for (const stmt of stmts) {
+      result = this.evalStatement(stmt);
+    }
+    this.env = prevEnv;
+    return result;
+  }
+
+  private evalExpression(expr: Expression): RuntimeValue {
+    switch (expr.kind) {
+      case 'Identifier': return this.env.lookup(expr.value);
+      case 'NumberLiteral': return new XNumber(expr.value);
+      case 'StringLiteral': return new XString(expr.value);
+      case 'BooleanLiteral': return new XBoolean(expr.value);
+      case 'NullLiteral': return new XNull();
+      case 'ListLiteral': return new XList(expr.elements.map(e => this.evalExpression(e)));
+      case 'ObjectLiteral': {
+        const props = new Map<string, RuntimeValue>();
+        expr.properties.forEach((v, k) => props.set(k, this.evalExpression(v)));
+        return new XObject(props);
+      }
+      case 'InfixExpression': return this.evalInfix(expr);
+      case 'PrefixExpression': return this.evalPrefix(expr);
+      case 'CallExpression': return this.evalCall(expr);
+      case 'MemberExpression': {
+        const obj = this.evalExpression(expr.object);
+        if (obj instanceof XObject) return obj.properties.get(expr.property.value) || new XNull();
+        throw new Error(`Cannot access property of ${obj.type}`);
+      }
+      case 'IndexExpression': {
+        const obj = this.evalExpression(expr.object);
+        const idx = this.evalExpression(expr.index);
+        if (obj instanceof XList && idx instanceof XNumber) {
+          return obj.elements[idx.value] || new XNull();
+        }
+        if (obj instanceof XString && idx instanceof XNumber) {
+          return new XString(obj.value[idx.value]);
+        }
+        return new XNull();
+      }
+      case 'AssignmentExpression': {
+        const value = this.evalExpression(expr.value);
+        if (expr.target.kind === 'Identifier') this.env.assign(expr.target.value, value);
+        return value;
+      }
+      case 'FunctionExpression': {
+        return new XFunction('<fn>', expr.params.map(p => p.value), expr.body, this.env);
+      }
+      default: return new XNull();
+    }
+  }
+
+  private evalInfix(expr: InfixExpression): RuntimeValue {
+    const left = this.evalExpression(expr.left);
+    const right = this.evalExpression(expr.right);
+    const lv = (left as any).value;
+    const rv = (right as any).value;
+    switch (expr.operator) {
+      case '+': return typeof lv === 'string' || typeof rv === 'string'
+        ? new XString(String(lv) + String(rv)) : new XNumber(Number(lv) + Number(rv));
+      case '-': return new XNumber(Number(lv) - Number(rv));
+      case '*': return new XNumber(Number(lv) * Number(rv));
+      case '/': return new XNumber(Number(lv) / Number(rv));
+      case '%': return new XNumber(Number(lv) % Number(rv));
+      case '==': return new XBoolean(valuesEqual(left, right));
+      case '!=': return new XBoolean(!valuesEqual(left, right));
+      case '>': return new XBoolean(Number(lv) > Number(rv));
+      case '<': return new XBoolean(Number(lv) < Number(rv));
+      case '>=': return new XBoolean(Number(lv) >= Number(rv));
+      case '<=': return new XBoolean(Number(lv) <= Number(rv));
+      case '&&': return new XBoolean(isTruthy(left) && isTruthy(right));
+      case '||': return new XBoolean(isTruthy(left) || isTruthy(right));
+      default: return new XNull();
+    }
+  }
+
+  private evalPrefix(expr: PrefixExpression): RuntimeValue {
+    const right = this.evalExpression(expr.right);
+    switch (expr.operator) {
+      case '-': return new XNumber(-(right as XNumber).value);
+      case '!': return new XBoolean(!isTruthy(right));
+      default: return new XNull();
+    }
+  }
+
+  private evalCall(expr: CallExpression): RuntimeValue {
+    let callee: RuntimeValue;
+    if (expr.callee.kind === 'MemberExpression') {
+      const obj = this.evalExpression(expr.callee.object);
+      callee = (obj as XObject).properties.get(expr.callee.property.value) || new XNull();
+    } else {
+      callee = this.evalExpression(expr.callee);
+    }
+    const args = expr.args.map(a => this.evalExpression(a));
+    if (callee instanceof XBuiltinFunction) return callee.fn(args, this.env);
+    if (callee instanceof XFunction) {
+      const fnEnv = new Environment(callee.closure);
+      callee.params.forEach((p, i) => fnEnv.define(p, args[i] || new XNull()));
+      const prevEnv = this.env;
+      this.env = fnEnv;
+      let result: RuntimeValue = new XNull();
+      for (const s of callee.body) { result = this.evalStatement(s); }
+      this.env = prevEnv;
+      return result;
+    }
+    throw new Error(`Not callable: ${callee.type}`);
+  }
+}
