@@ -11,7 +11,7 @@ await esbuild.build({
   outfile: 'dist/index.js',
   format: 'esm',
   sourcemap: true,
-  external: [],
+  external: ['commander', 'chalk'],
   banner: {
     js: '#!/usr/bin/env node',
   },

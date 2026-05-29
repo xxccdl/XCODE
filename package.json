@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "XCODE - An innovative programming language for everyone",
   "main": "dist/index.js",
+  "type": "module",
   "bin": {
     "xcode": "./bin/xcode.js"
   },

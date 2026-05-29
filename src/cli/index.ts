@@ -1,0 +1,19 @@
+import { Command } from 'commander';
+import { initProject } from './commands/init';
+import { compileFile } from './commands/compile';
+import { runFile } from './commands/run';
+import { startRepl } from './commands/repl';
+
+export function createCLI(): Command {
+  const program = new Command();
+  program.name('xcode').description('XCODE Programming Language').version('0.1.0');
+  program.command('init <name>').description('Create a new XCODE project')
+    .action((name: string) => initProject(name, process.cwd()));
+  program.command('compile <file>').description('Compile an XCODE source file')
+    .action((file: string) => compileFile(file, process.cwd()));
+  program.command('run <file>').description('Run an XCODE source file')
+    .action((file: string) => runFile(file, process.cwd()));
+  program.command('repl').description('Start interactive REPL shell')
+    .action(() => startRepl());
+  return program;
+}

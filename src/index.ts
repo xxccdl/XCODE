@@ -1,8 +1,7 @@
-import { Command } from 'commander';
+import { createCLI } from './cli/index';
 
 async function main(): Promise<void> {
-  const program = new Command();
-  program.name('xcode').description('XCODE Programming Language').version('0.1.0');
+  const program = createCLI();
   await program.parseAsync(process.argv);
 }
 
