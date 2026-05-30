@@ -1,7 +1,7 @@
 import { Parser } from '../parser/parser';
 import { Program, Statement, Expression, LetStatement, ExpressionStatement,
   FunctionDeclaration, FunctionExpression, ReturnStatement, IfStatement, WhileStatement,
-  ForStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
+  ForStatement, BlockStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
   IndexExpression, AssignmentExpression, Identifier, NumberLiteral, StringLiteral,
   BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression,
   ClassDeclaration, NewExpression, ThisExpression, ImportStatement, ExportStatement,
@@ -12,11 +12,13 @@ import { Environment } from '../../runtime/environment';
 import { registerBuiltins } from '../../runtime/builtins/index';
 import { typeToString } from '../semantic/analyzer';
 import { ModuleSystem } from '../../runtime/module';
+import { Optimizer } from '../optimizer/optimizer';
 
 export interface InterpreterOptions {
   moduleMode?: boolean;
   currentFile?: string;
   moduleSystem?: ModuleSystem;
+  optimize?: boolean;
 }
 
 export class Interpreter {
@@ -35,6 +37,10 @@ export class Interpreter {
     this.moduleSystem = options?.moduleSystem ?? null;
     this.parser = new Parser(source);
     this.program = this.parser.parse();
+    if (options?.optimize !== false) {
+      const optimizer = new Optimizer();
+      this.program = optimizer.optimize(this.program);
+    }
     this.globalEnv = new Environment();
     this.env = this.globalEnv;
     registerBuiltins(this.globalEnv);
@@ -68,6 +74,7 @@ export class Interpreter {
         return value;
       }
       case 'ExpressionStatement': return this.evalExpression(stmt.expression);
+      case 'BlockStatement': return this.evalBlock(stmt.body);
       case 'FunctionDeclaration': {
         const fn = new XFunction(stmt.name.value, stmt.params.map(p => p.value), stmt.body, this.env);
         this.env.define(stmt.name.value, fn);
