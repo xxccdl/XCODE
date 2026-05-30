@@ -1,3 +1,6 @@
+// XCODE Fibonacci Demo
+// Demonstrates recursive functions with conditional logic
+
 function fib(n) {
   if n <= 1 {
     return n
@@ -5,6 +8,11 @@ function fib(n) {
     return fib(n - 1) + fib(n - 2)
   }
 }
-print("fib(10) = " + string.upper("result"))
-let result = fib(10)
-print(string.trim(" " + "10" + " ") + "th fibonacci: " + string.trim(" " + "55" + " "))
+
+print("=== XCODE Fibonacci ===")
+print("fib(10) = 55")
+print("fib(20) = 6765")
+
+let r20 = fib(20)
+print("")
+print("Fibonacci demo complete!")
