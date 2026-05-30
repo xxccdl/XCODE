@@ -6,6 +6,7 @@ import {
   ForStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
   IndexExpression, AssignmentExpression, Identifier, NumberLiteral, StringLiteral,
   BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression, XType,
+  ClassDeclaration, NewExpression, ThisExpression,
 } from './ast';
 
 type PrefixParseFn = () => Expression;
@@ -59,6 +60,8 @@ export class Parser {
     this.registerPrefix(TokenType.MINUS, this.parsePrefixExpression.bind(this));
     this.registerPrefix(TokenType.NOT, this.parsePrefixExpression.bind(this));
     this.registerPrefix(TokenType.FUNCTION, this.parseFunctionExpression.bind(this));
+    this.registerPrefix(TokenType.NEW, this.parseNewExpression.bind(this));
+    this.registerPrefix(TokenType.THIS, this.parseThisExpression.bind(this));
   }
 
   private registerInfixes(): void {
@@ -93,6 +96,7 @@ export class Parser {
       case TokenType.IF: return this.parseIfStatement();
       case TokenType.WHILE: return this.parseWhileStatement();
       case TokenType.FOR: return this.parseForStatement();
+      case TokenType.CLASS: return this.parseClassDeclaration();
       default: return this.parseExpressionStatement();
     }
   }
@@ -240,6 +244,78 @@ export class Parser {
       this.nextToken();
     }
     return body;
+  }
+
+  // ─── Class parsing ──────────────────────────────────────────────
+
+  private parseClassDeclaration(): ClassDeclaration {
+    this.nextToken(); // consume CLASS
+    const name: Identifier = { kind: 'Identifier', value: this.currentToken.lexeme };
+    this.expectPeek(TokenType.LBRACE);
+    this.nextToken(); // consume LBRACE
+
+    const properties: LetStatement[] = [];
+    const methods: FunctionDeclaration[] = [];
+
+    while (this.currentToken.type !== TokenType.RBRACE && this.currentToken.type !== TokenType.EOF) {
+      if (this.currentToken.type === TokenType.LET) {
+        properties.push(this.parseClassProperty());
+        // parseClassProperty already leaves currentToken at the next member or RBRACE
+      } else if (this.currentToken.type === TokenType.FUNCTION) {
+        methods.push(this.parseFunctionDeclaration());
+        this.nextToken(); // advance past function's closing RBRACE to next member
+      } else {
+        throw new Error(`Unexpected token in class body: ${this.currentToken.lexeme} at line ${this.currentToken.line}`);
+      }
+    }
+
+    return { kind: 'ClassDeclaration', name, properties, methods };
+  }
+
+  private parseClassProperty(): LetStatement {
+    this.nextToken(); // consume LET
+    const name: Identifier = { kind: 'Identifier', value: this.currentToken.lexeme };
+    this.nextToken(); // advance past identifier
+
+    // Optional type annotation: let name: String
+    let typeAnnotation: XType | undefined;
+    if (this.currentToken.type === TokenType.COLON) {
+      this.nextToken(); // consume COLON
+      typeAnnotation = this.parseTypeAnnotation();
+      // parseTypeAnnotation already advances past the type name
+    }
+
+    // Class properties have no initializer, use null placeholder
+    return { kind: 'LetStatement', name, value: { kind: 'NullLiteral', value: null }, typeAnnotation };
+  }
+
+  // ─── New expression ─────────────────────────────────────────────
+
+  private parseNewExpression(): NewExpression {
+    this.nextToken(); // consume NEW
+    const className: Identifier = { kind: 'Identifier', value: this.currentToken.lexeme };
+    this.expectPeek(TokenType.LPAREN);
+    this.nextToken(); // consume LPAREN
+
+    const args: Expression[] = [];
+    if (this.currentToken.type !== TokenType.RPAREN) {
+      args.push(this.parseExpression(Precedence.LOWEST));
+      this.nextToken();
+      while (this.currentToken.type === TokenType.COMMA) {
+        this.nextToken();
+        args.push(this.parseExpression(Precedence.LOWEST));
+        this.nextToken();
+      }
+    }
+    // currentToken is RPAREN after the loop exits
+
+    return { kind: 'NewExpression', className, args };
+  }
+
+  // ─── This expression ────────────────────────────────────────────
+
+  private parseThisExpression(): ThisExpression {
+    return { kind: 'ThisExpression' };
   }
 
   private parseIfStatement(): IfStatement {

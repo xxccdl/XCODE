@@ -4,9 +4,10 @@ import { Program, Statement, Expression, LetStatement, ExpressionStatement,
   ForStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
   IndexExpression, AssignmentExpression, Identifier, NumberLiteral, StringLiteral,
   BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression,
+  ClassDeclaration, NewExpression, ThisExpression,
   XType } from '../parser/ast';
 import { RuntimeValue, XNumber, XString, XBoolean, XNull, XList, XObject,
-  XFunction, XBuiltinFunction, ValueType, isTruthy, valuesEqual } from '../../runtime/values';
+  XFunction, XBuiltinFunction, XClass, XInstance, ValueType, isTruthy, valuesEqual } from '../../runtime/values';
 import { Environment } from '../../runtime/environment';
 import { registerBuiltins } from '../../runtime/builtins/index';
 import { typeToString } from '../semantic/analyzer';
@@ -99,6 +100,29 @@ export class Interpreter {
         }
         return result;
       }
+      case 'ClassDeclaration': {
+        const propMap = new Map<string, XType | null>();
+        for (const prop of stmt.properties) {
+          propMap.set(prop.name.value, prop.typeAnnotation || null);
+        }
+
+        const methodMap = new Map<string, XFunction>();
+        // Create methods with the current environment as closure
+        // 'this' will be bound at call time
+        for (const method of stmt.methods) {
+          const fn = new XFunction(
+            method.name.value,
+            method.params.map(p => p.value),
+            method.body,
+            this.env,
+          );
+          methodMap.set(method.name.value, fn);
+        }
+
+        const klass = new XClass(stmt.name.value, propMap, methodMap);
+        this.env.define(stmt.name.value, klass);
+        return klass;
+      }
       default: return new XNull();
     }
   }
@@ -125,6 +149,8 @@ export class Interpreter {
     if (value instanceof XNull) return 'Null';
     if (value instanceof XList) return 'List';
     if (value instanceof XObject) return 'Object';
+    if (value instanceof XInstance) return value.klass.name;
+    if (value instanceof XClass) return 'Class';
     if (value instanceof XFunction || value instanceof XBuiltinFunction) return 'Function';
     return 'Any';
   }
@@ -150,8 +176,8 @@ export class Interpreter {
         case 'ObjectType': return actual === 'Object';
         case 'FunctionType': return actual === 'Function';
         case 'CustomType':
-          // Custom types are treated as Object
-          return actual === 'Object';
+          // Custom types match their class name
+          return actual === expected.name || actual === 'Object';
       }
     };
 
@@ -180,6 +206,17 @@ export class Interpreter {
       case 'CallExpression': return this.evalCall(expr);
       case 'MemberExpression': {
         const obj = this.evalExpression(expr.object);
+        if (obj instanceof XInstance) {
+          // Check fields first
+          if (obj.fields.has(expr.property.value)) {
+            return obj.fields.get(expr.property.value)!;
+          }
+          // Then check methods on the class
+          if (obj.klass.methods.has(expr.property.value)) {
+            return obj.klass.methods.get(expr.property.value)!;
+          }
+          return new XNull();
+        }
         if (obj instanceof XObject) return obj.properties.get(expr.property.value) || new XNull();
         throw new Error(`Cannot access property of ${obj.type}`);
       }
@@ -196,11 +233,58 @@ export class Interpreter {
       }
       case 'AssignmentExpression': {
         const value = this.evalExpression(expr.value);
-        if (expr.target.kind === 'Identifier') this.env.assign(expr.target.value, value);
+        if (expr.target.kind === 'Identifier') {
+          this.env.assign(expr.target.value, value);
+        } else if (expr.target.kind === 'MemberExpression') {
+          const obj = this.evalExpression(expr.target.object);
+          if (obj instanceof XInstance) {
+            obj.fields.set(expr.target.property.value, value);
+          } else if (obj instanceof XObject) {
+            obj.properties.set(expr.target.property.value, value);
+          } else {
+            throw new Error(`Cannot assign property of ${obj.type}`);
+          }
+        } else {
+          throw new Error(`Invalid assignment target: ${expr.target.kind}`);
+        }
         return value;
       }
       case 'FunctionExpression': {
         return new XFunction('<fn>', expr.params.map(p => p.value), expr.body, this.env);
+      }
+      case 'NewExpression': {
+        const klass = this.env.lookup(expr.className.value);
+        if (!(klass instanceof XClass)) {
+          throw new Error(`'${expr.className.value}' is not a class`);
+        }
+
+        // Create instance with null-initialized fields
+        const fields = new Map<string, RuntimeValue>();
+        for (const [propName] of klass.properties) {
+          fields.set(propName, new XNull());
+        }
+
+        const instance = new XInstance(klass, fields);
+
+        // Call init constructor if defined
+        const initMethod = klass.methods.get('init');
+        if (initMethod) {
+          const args = expr.args.map(a => this.evalExpression(a));
+
+          const fnEnv = new Environment(initMethod.closure);
+          fnEnv.define('this', instance);
+          initMethod.params.forEach((p, i) => fnEnv.define(p, args[i] || new XNull()));
+
+          const prevEnv = this.env;
+          this.env = fnEnv;
+          for (const s of initMethod.body) { this.evalStatement(s); }
+          this.env = prevEnv;
+        }
+
+        return instance;
+      }
+      case 'ThisExpression': {
+        return this.env.lookup('this');
       }
       default: return new XNull();
     }
@@ -241,16 +325,37 @@ export class Interpreter {
 
   private evalCall(expr: CallExpression): RuntimeValue {
     let callee: RuntimeValue;
+    let thisInstance: XInstance | null = null;
+
     if (expr.callee.kind === 'MemberExpression') {
       const obj = this.evalExpression(expr.callee.object);
-      callee = (obj as XObject).properties.get(expr.callee.property.value) || new XNull();
+      if (obj instanceof XInstance) {
+        // Method call on instance - save reference for 'this' binding
+        thisInstance = obj;
+        if (obj.fields.has(expr.callee.property.value)) {
+          callee = obj.fields.get(expr.callee.property.value)!;
+        } else if (obj.klass.methods.has(expr.callee.property.value)) {
+          callee = obj.klass.methods.get(expr.callee.property.value)!;
+        } else {
+          throw new Error(`Property or method '${expr.callee.property.value}' not found on instance`);
+        }
+      } else if (obj instanceof XObject) {
+        callee = obj.properties.get(expr.callee.property.value) || new XNull();
+      } else {
+        throw new Error(`Cannot call method on ${obj.type}`);
+      }
     } else {
       callee = this.evalExpression(expr.callee);
     }
+
     const args = expr.args.map(a => this.evalExpression(a));
     if (callee instanceof XBuiltinFunction) return callee.fn(args, this.env);
     if (callee instanceof XFunction) {
       const fnEnv = new Environment(callee.closure);
+      // Bind 'this' if this is an instance method call
+      if (thisInstance) {
+        fnEnv.define('this', thisInstance);
+      }
       callee.params.forEach((p, i) => fnEnv.define(p, args[i] || new XNull()));
       const prevEnv = this.env;
       this.env = fnEnv;

@@ -352,6 +352,8 @@ var Parser = class {
     this.registerPrefix("MINUS" /* MINUS */, this.parsePrefixExpression.bind(this));
     this.registerPrefix("NOT" /* NOT */, this.parsePrefixExpression.bind(this));
     this.registerPrefix("FUNCTION" /* FUNCTION */, this.parseFunctionExpression.bind(this));
+    this.registerPrefix("NEW" /* NEW */, this.parseNewExpression.bind(this));
+    this.registerPrefix("THIS" /* THIS */, this.parseThisExpression.bind(this));
   }
   registerInfixes() {
     const ops = [
@@ -401,6 +403,8 @@ var Parser = class {
         return this.parseWhileStatement();
       case "FOR" /* FOR */:
         return this.parseForStatement();
+      case "CLASS" /* CLASS */:
+        return this.parseClassDeclaration();
       default:
         return this.parseExpressionStatement();
     }
@@ -532,6 +536,59 @@ var Parser = class {
       this.nextToken();
     }
     return body;
+  }
+  // ─── Class parsing ──────────────────────────────────────────────
+  parseClassDeclaration() {
+    this.nextToken();
+    const name = { kind: "Identifier", value: this.currentToken.lexeme };
+    this.expectPeek("LBRACE" /* LBRACE */);
+    this.nextToken();
+    const properties = [];
+    const methods = [];
+    while (this.currentToken.type !== "RBRACE" /* RBRACE */ && this.currentToken.type !== "EOF" /* EOF */) {
+      if (this.currentToken.type === "LET" /* LET */) {
+        properties.push(this.parseClassProperty());
+      } else if (this.currentToken.type === "FUNCTION" /* FUNCTION */) {
+        methods.push(this.parseFunctionDeclaration());
+        this.nextToken();
+      } else {
+        throw new Error(`Unexpected token in class body: ${this.currentToken.lexeme} at line ${this.currentToken.line}`);
+      }
+    }
+    return { kind: "ClassDeclaration", name, properties, methods };
+  }
+  parseClassProperty() {
+    this.nextToken();
+    const name = { kind: "Identifier", value: this.currentToken.lexeme };
+    this.nextToken();
+    let typeAnnotation;
+    if (this.currentToken.type === "COLON" /* COLON */) {
+      this.nextToken();
+      typeAnnotation = this.parseTypeAnnotation();
+    }
+    return { kind: "LetStatement", name, value: { kind: "NullLiteral", value: null }, typeAnnotation };
+  }
+  // ─── New expression ─────────────────────────────────────────────
+  parseNewExpression() {
+    this.nextToken();
+    const className = { kind: "Identifier", value: this.currentToken.lexeme };
+    this.expectPeek("LPAREN" /* LPAREN */);
+    this.nextToken();
+    const args = [];
+    if (this.currentToken.type !== "RPAREN" /* RPAREN */) {
+      args.push(this.parseExpression(0 /* LOWEST */));
+      this.nextToken();
+      while (this.currentToken.type === "COMMA" /* COMMA */) {
+        this.nextToken();
+        args.push(this.parseExpression(0 /* LOWEST */));
+        this.nextToken();
+      }
+    }
+    return { kind: "NewExpression", className, args };
+  }
+  // ─── This expression ────────────────────────────────────────────
+  parseThisExpression() {
+    return { kind: "ThisExpression" };
   }
   parseIfStatement() {
     this.nextToken();
@@ -765,12 +822,28 @@ var XBuiltinFunction = class {
   }
   type = "BUILTIN_FUNCTION" /* BUILTIN_FUNCTION */;
 };
+var XClass = class {
+  constructor(name, properties, methods) {
+    this.name = name;
+    this.properties = properties;
+    this.methods = methods;
+  }
+  type = "CLASS" /* CLASS */;
+};
+var XInstance = class {
+  constructor(klass, fields) {
+    this.klass = klass;
+    this.fields = fields;
+  }
+  type = "INSTANCE" /* INSTANCE */;
+};
 function isTruthy(value) {
   if (value instanceof XNull) return false;
   if (value instanceof XBoolean) return value.value;
   if (value instanceof XNumber) return value.value !== 0;
   if (value instanceof XString) return value.value !== "";
   if (value instanceof XList) return value.elements.length > 0;
+  if (value instanceof XInstance) return true;
   return true;
 }
 function valuesEqual(a, b) {
@@ -778,6 +851,7 @@ function valuesEqual(a, b) {
   if (a instanceof XNumber && b instanceof XNumber) return a.value === b.value;
   if (a instanceof XString && b instanceof XString) return a.value === b.value;
   if (a instanceof XBoolean && b instanceof XBoolean) return a.value === b.value;
+  if (a instanceof XInstance && b instanceof XInstance) return a === b;
   return false;
 }
 
@@ -1098,6 +1172,25 @@ var Interpreter = class {
         }
         return result;
       }
+      case "ClassDeclaration": {
+        const propMap = /* @__PURE__ */ new Map();
+        for (const prop of stmt.properties) {
+          propMap.set(prop.name.value, prop.typeAnnotation || null);
+        }
+        const methodMap = /* @__PURE__ */ new Map();
+        for (const method of stmt.methods) {
+          const fn = new XFunction(
+            method.name.value,
+            method.params.map((p) => p.value),
+            method.body,
+            this.env
+          );
+          methodMap.set(method.name.value, fn);
+        }
+        const klass = new XClass(stmt.name.value, propMap, methodMap);
+        this.env.define(stmt.name.value, klass);
+        return klass;
+      }
       default:
         return new XNull();
     }
@@ -1123,6 +1216,8 @@ var Interpreter = class {
     if (value instanceof XNull) return "Null";
     if (value instanceof XList) return "List";
     if (value instanceof XObject) return "Object";
+    if (value instanceof XInstance) return value.klass.name;
+    if (value instanceof XClass) return "Class";
     if (value instanceof XFunction || value instanceof XBuiltinFunction) return "Function";
     return "Any";
   }
@@ -1151,7 +1246,7 @@ var Interpreter = class {
         case "FunctionType":
           return actual === "Function";
         case "CustomType":
-          return actual === "Object";
+          return actual === expected.name || actual === "Object";
       }
     };
     if (!isCompatible(typeAnnotation, actualTypeName)) {
@@ -1187,6 +1282,15 @@ var Interpreter = class {
         return this.evalCall(expr);
       case "MemberExpression": {
         const obj = this.evalExpression(expr.object);
+        if (obj instanceof XInstance) {
+          if (obj.fields.has(expr.property.value)) {
+            return obj.fields.get(expr.property.value);
+          }
+          if (obj.klass.methods.has(expr.property.value)) {
+            return obj.klass.methods.get(expr.property.value);
+          }
+          return new XNull();
+        }
         if (obj instanceof XObject) return obj.properties.get(expr.property.value) || new XNull();
         throw new Error(`Cannot access property of ${obj.type}`);
       }
@@ -1203,11 +1307,52 @@ var Interpreter = class {
       }
       case "AssignmentExpression": {
         const value = this.evalExpression(expr.value);
-        if (expr.target.kind === "Identifier") this.env.assign(expr.target.value, value);
+        if (expr.target.kind === "Identifier") {
+          this.env.assign(expr.target.value, value);
+        } else if (expr.target.kind === "MemberExpression") {
+          const obj = this.evalExpression(expr.target.object);
+          if (obj instanceof XInstance) {
+            obj.fields.set(expr.target.property.value, value);
+          } else if (obj instanceof XObject) {
+            obj.properties.set(expr.target.property.value, value);
+          } else {
+            throw new Error(`Cannot assign property of ${obj.type}`);
+          }
+        } else {
+          throw new Error(`Invalid assignment target: ${expr.target.kind}`);
+        }
         return value;
       }
       case "FunctionExpression": {
         return new XFunction("<fn>", expr.params.map((p) => p.value), expr.body, this.env);
+      }
+      case "NewExpression": {
+        const klass = this.env.lookup(expr.className.value);
+        if (!(klass instanceof XClass)) {
+          throw new Error(`'${expr.className.value}' is not a class`);
+        }
+        const fields = /* @__PURE__ */ new Map();
+        for (const [propName] of klass.properties) {
+          fields.set(propName, new XNull());
+        }
+        const instance = new XInstance(klass, fields);
+        const initMethod = klass.methods.get("init");
+        if (initMethod) {
+          const args = expr.args.map((a) => this.evalExpression(a));
+          const fnEnv = new Environment(initMethod.closure);
+          fnEnv.define("this", instance);
+          initMethod.params.forEach((p, i) => fnEnv.define(p, args[i] || new XNull()));
+          const prevEnv = this.env;
+          this.env = fnEnv;
+          for (const s of initMethod.body) {
+            this.evalStatement(s);
+          }
+          this.env = prevEnv;
+        }
+        return instance;
+      }
+      case "ThisExpression": {
+        return this.env.lookup("this");
       }
       default:
         return new XNull();
@@ -1262,9 +1407,23 @@ var Interpreter = class {
   }
   evalCall(expr) {
     let callee;
+    let thisInstance = null;
     if (expr.callee.kind === "MemberExpression") {
       const obj = this.evalExpression(expr.callee.object);
-      callee = obj.properties.get(expr.callee.property.value) || new XNull();
+      if (obj instanceof XInstance) {
+        thisInstance = obj;
+        if (obj.fields.has(expr.callee.property.value)) {
+          callee = obj.fields.get(expr.callee.property.value);
+        } else if (obj.klass.methods.has(expr.callee.property.value)) {
+          callee = obj.klass.methods.get(expr.callee.property.value);
+        } else {
+          throw new Error(`Property or method '${expr.callee.property.value}' not found on instance`);
+        }
+      } else if (obj instanceof XObject) {
+        callee = obj.properties.get(expr.callee.property.value) || new XNull();
+      } else {
+        throw new Error(`Cannot call method on ${obj.type}`);
+      }
     } else {
       callee = this.evalExpression(expr.callee);
     }
@@ -1272,6 +1431,9 @@ var Interpreter = class {
     if (callee instanceof XBuiltinFunction) return callee.fn(args, this.env);
     if (callee instanceof XFunction) {
       const fnEnv = new Environment(callee.closure);
+      if (thisInstance) {
+        fnEnv.define("this", thisInstance);
+      }
       callee.params.forEach((p, i) => fnEnv.define(p, args[i] || new XNull()));
       const prevEnv = this.env;
       this.env = fnEnv;

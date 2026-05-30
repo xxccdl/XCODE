@@ -4,7 +4,8 @@ import {
   ReturnStatement, IfStatement, WhileStatement, ForStatement, BlockStatement,
   Identifier, NumberLiteral, StringLiteral, BooleanLiteral, NullLiteral,
   ListLiteral, InfixExpression, PrefixExpression, CallExpression,
-  AssignmentExpression,
+  AssignmentExpression, MemberExpression,
+  ClassDeclaration, NewExpression, ThisExpression,
 } from '../parser/ast';
 
 export interface CompilerError {
@@ -15,6 +16,7 @@ export interface CompilerError {
 class TypeEnv {
   private variables: Map<string, XType> = new Map();
   private funcs: Map<string, { paramTypes: XType[]; returnType: XType }> = new Map();
+  private types: Map<string, XType> = new Map();
   private parent: TypeEnv | null;
 
   constructor(parent?: TypeEnv) {
@@ -29,6 +31,10 @@ class TypeEnv {
     this.funcs.set(name, { paramTypes, returnType });
   }
 
+  defineType(name: string, type: XType): void {
+    this.types.set(name, type);
+  }
+
   lookup(name: string): XType | undefined {
     if (this.variables.has(name)) return this.variables.get(name)!;
     if (this.parent) return this.parent.lookup(name);
@@ -38,6 +44,12 @@ class TypeEnv {
   lookupFunc(name: string): { paramTypes: XType[]; returnType: XType } | undefined {
     if (this.funcs.has(name)) return this.funcs.get(name)!;
     if (this.parent) return this.parent.lookupFunc(name);
+    return undefined;
+  }
+
+  lookupType(name: string): XType | undefined {
+    if (this.types.has(name)) return this.types.get(name)!;
+    if (this.parent) return this.parent.lookupType(name);
     return undefined;
   }
 
@@ -58,10 +70,12 @@ export class TypeChecker {
     this.errors = [];
     this.env = new TypeEnv();
 
-    // First pass: register all function signatures
+    // First pass: register all function signatures and class types
     for (const stmt of program.body) {
       if (stmt.kind === 'FunctionDeclaration') {
         this.registerFunction(stmt);
+      } else if (stmt.kind === 'ClassDeclaration') {
+        this.registerClass(stmt);
       }
     }
 
@@ -79,6 +93,14 @@ export class TypeChecker {
     this.env.defineFunc(stmt.name.value, paramTypes, returnType);
   }
 
+  private registerClass(stmt: ClassDeclaration): void {
+    // Register the class name as a type
+    const classType: XType = { kind: 'CustomType', name: stmt.name.value };
+    this.env.defineType(stmt.name.value, classType);
+    // Also define the class name as a value (the class constructor)
+    this.env.define(stmt.name.value, classType);
+  }
+
   private checkStatement(stmt: Statement): void {
     switch (stmt.kind) {
       case 'LetStatement': this.checkLetStatement(stmt); break;
@@ -89,6 +111,7 @@ export class TypeChecker {
       case 'WhileStatement': this.checkWhileStatement(stmt); break;
       case 'ForStatement': this.checkForStatement(stmt); break;
       case 'BlockStatement': this.checkBlockStatement(stmt); break;
+      case 'ClassDeclaration': this.checkClassDeclaration(stmt); break;
     }
   }
 
@@ -196,6 +219,34 @@ export class TypeChecker {
     this.env = saved;
   }
 
+  private checkClassDeclaration(stmt: ClassDeclaration): void {
+    // Validate class properties - they should not have conflicts
+    const seen = new Set<string>();
+    for (const prop of stmt.properties) {
+      if (seen.has(prop.name.value)) {
+        this.errors.push({
+          message: `类 '${stmt.name.value}' 中重复的属性: '${prop.name.value}'`,
+          line: 0,
+        });
+      }
+      seen.add(prop.name.value);
+    }
+
+    // Validate methods
+    const classType: XType = { kind: 'CustomType', name: stmt.name.value };
+    const savedEnv = this.env;
+    this.env = this.env.child();
+    // Define 'this' in the class scope as the class type
+    this.env.define('this', classType);
+
+    for (const method of stmt.methods) {
+      // Register method params and check body
+      this.checkFunctionDeclaration(method);
+    }
+
+    this.env = savedEnv;
+  }
+
   private checkExpression(expr: Expression, expectedType?: XType): void {
     // Currently validates type for specific expression cases
     if (expr.kind === 'CallExpression') {
@@ -228,6 +279,11 @@ export class TypeChecker {
             });
           }
         }
+      }
+    } else if (expr.callee.kind === 'MemberExpression') {
+      // Instance method call or object method call - type-check args loosely
+      for (const arg of expr.args) {
+        this.inferType(arg);
       }
     }
   }
@@ -290,6 +346,22 @@ export class TypeChecker {
       }
       case 'AssignmentExpression': {
         return this.inferType(expr.value);
+      }
+      case 'NewExpression': {
+        // Return the custom type for the class
+        return { kind: 'CustomType', name: expr.className.value };
+      }
+      case 'ThisExpression': {
+        return this.env.lookup('this') || { kind: 'AnyType' };
+      }
+      case 'MemberExpression': {
+        const objType = this.inferType(expr.object);
+        if (objType.kind === 'CustomType') {
+          // Accessing member of a class instance - return AnyType for now
+          // In a full implementation, we'd look up the property type
+          return { kind: 'AnyType' };
+        }
+        return { kind: 'AnyType' };
       }
       default:
         return { kind: 'AnyType' };

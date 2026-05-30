@@ -22,13 +22,14 @@ export interface CustomType { kind: 'CustomType'; name: string; }
 export type Statement =
   | LetStatement | ExpressionStatement | ReturnStatement
   | IfStatement | WhileStatement | ForStatement
-  | FunctionDeclaration | BlockStatement;
+  | FunctionDeclaration | BlockStatement | ClassDeclaration;
 
 export type Expression =
   | Identifier | NumberLiteral | StringLiteral | BooleanLiteral | NullLiteral
   | ListLiteral | ObjectLiteral | InfixExpression | PrefixExpression
   | CallExpression | MemberExpression | IndexExpression
-  | AssignmentExpression | RangeExpression | FunctionExpression;
+  | AssignmentExpression | RangeExpression | FunctionExpression
+  | NewExpression | ThisExpression;
 
 export interface LetStatement {
   kind: 'LetStatement';
@@ -132,3 +133,22 @@ export interface NullLiteral { kind: 'NullLiteral'; value: null; }
 export interface ListLiteral { kind: 'ListLiteral'; elements: Expression[]; }
 export interface ObjectLiteral { kind: 'ObjectLiteral'; properties: Map<string, Expression>; }
 export interface RangeExpression { kind: 'RangeExpression'; start: Expression; end: Expression; }
+
+// ─── Class & OOP ───────────────────────────────────────────────
+
+export interface ClassDeclaration {
+  kind: 'ClassDeclaration';
+  name: Identifier;
+  properties: LetStatement[];
+  methods: FunctionDeclaration[];
+}
+
+export interface NewExpression {
+  kind: 'NewExpression';
+  className: Identifier;
+  args: Expression[];
+}
+
+export interface ThisExpression {
+  kind: 'ThisExpression';
+}
