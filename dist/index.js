@@ -805,8 +805,522 @@ var Parser = class {
   }
 };
 
+// src/compiler/bytecode/opcodes.ts
+var OpCode = /* @__PURE__ */ ((OpCode2) => {
+  OpCode2[OpCode2["PUSH_CONST"] = 0] = "PUSH_CONST";
+  OpCode2[OpCode2["PUSH_NULL"] = 1] = "PUSH_NULL";
+  OpCode2[OpCode2["PUSH_TRUE"] = 2] = "PUSH_TRUE";
+  OpCode2[OpCode2["PUSH_FALSE"] = 3] = "PUSH_FALSE";
+  OpCode2[OpCode2["POP"] = 4] = "POP";
+  OpCode2[OpCode2["DUP"] = 5] = "DUP";
+  OpCode2[OpCode2["LOAD"] = 10] = "LOAD";
+  OpCode2[OpCode2["STORE"] = 11] = "STORE";
+  OpCode2[OpCode2["LOAD_GLOBAL"] = 12] = "LOAD_GLOBAL";
+  OpCode2[OpCode2["STORE_GLOBAL"] = 13] = "STORE_GLOBAL";
+  OpCode2[OpCode2["DEFINE_GLOBAL"] = 14] = "DEFINE_GLOBAL";
+  OpCode2[OpCode2["ADD"] = 20] = "ADD";
+  OpCode2[OpCode2["SUB"] = 21] = "SUB";
+  OpCode2[OpCode2["MUL"] = 22] = "MUL";
+  OpCode2[OpCode2["DIV"] = 23] = "DIV";
+  OpCode2[OpCode2["MOD"] = 24] = "MOD";
+  OpCode2[OpCode2["NEG"] = 25] = "NEG";
+  OpCode2[OpCode2["EQ"] = 30] = "EQ";
+  OpCode2[OpCode2["NEQ"] = 31] = "NEQ";
+  OpCode2[OpCode2["GT"] = 32] = "GT";
+  OpCode2[OpCode2["LT"] = 33] = "LT";
+  OpCode2[OpCode2["GTE"] = 34] = "GTE";
+  OpCode2[OpCode2["LTE"] = 35] = "LTE";
+  OpCode2[OpCode2["AND"] = 40] = "AND";
+  OpCode2[OpCode2["OR"] = 41] = "OR";
+  OpCode2[OpCode2["NOT"] = 42] = "NOT";
+  OpCode2[OpCode2["JUMP"] = 50] = "JUMP";
+  OpCode2[OpCode2["JUMP_IF_FALSE"] = 51] = "JUMP_IF_FALSE";
+  OpCode2[OpCode2["JUMP_IF_TRUE"] = 52] = "JUMP_IF_TRUE";
+  OpCode2[OpCode2["CALL"] = 60] = "CALL";
+  OpCode2[OpCode2["CALL_BUILTIN"] = 61] = "CALL_BUILTIN";
+  OpCode2[OpCode2["RETURN"] = 62] = "RETURN";
+  OpCode2[OpCode2["MAKE_FUNCTION"] = 63] = "MAKE_FUNCTION";
+  OpCode2[OpCode2["MAKE_LIST"] = 70] = "MAKE_LIST";
+  OpCode2[OpCode2["MAKE_OBJECT"] = 71] = "MAKE_OBJECT";
+  OpCode2[OpCode2["INDEX_GET"] = 72] = "INDEX_GET";
+  OpCode2[OpCode2["INDEX_SET"] = 73] = "INDEX_SET";
+  OpCode2[OpCode2["MEMBER_GET"] = 74] = "MEMBER_GET";
+  OpCode2[OpCode2["HALT"] = 99] = "HALT";
+  return OpCode2;
+})(OpCode || {});
+function opcodeName(op) {
+  const entry = Object.entries(OpCode).find(([, v]) => v === op);
+  return entry ? entry[0] : `UNKNOWN(${op})`;
+}
+function isCompiledFunction(value) {
+  return typeof value === "object" && value !== null && "params" in value && "body" in value && "name" in value;
+}
+
+// src/compiler/bytecode/compiler.ts
+var BytecodeCompiler = class {
+  chunk = { instructions: [], constants: [], names: [] };
+  /** Names that are local to the current function body (parameters + let declarations) */
+  locals = /* @__PURE__ */ new Set();
+  /** Nesting depth of function bodies (0 = top-level) */
+  functionDepth = 0;
+  /**
+   * Main entry point: compile an entire program AST to bytecode.
+   */
+  compile(program) {
+    this.chunk = { instructions: [], constants: [], names: [] };
+    const len = program.body.length;
+    for (let i = 0; i < len; i++) {
+      const isLast = i === len - 1;
+      this.compileStatement(program.body[i], isLast);
+    }
+    this.emit(99 /* HALT */, void 0, 0);
+    return this.chunk;
+  }
+  /**
+   * Compile a function body into a separate BytecodeChunk.
+   * Used by MAKE_FUNCTION to create CompiledFunction entries in the constant pool.
+   */
+  compileFunctionBody(params, body) {
+    const savedChunk = this.chunk;
+    const savedLocals = this.locals;
+    this.chunk = { instructions: [], constants: [], names: [] };
+    this.locals = new Set(params);
+    this.functionDepth++;
+    for (const param of params) {
+      this.addName(param);
+    }
+    for (const stmt of body) {
+      this.compileStatement(stmt, true);
+    }
+    this.emit(1 /* PUSH_NULL */);
+    this.emit(62 /* RETURN */);
+    this.functionDepth--;
+    const funcChunk = this.chunk;
+    this.chunk = savedChunk;
+    this.locals = savedLocals;
+    return funcChunk;
+  }
+  // ─── Internal helpers ──────────────────────────────────────────
+  addConstant(value) {
+    const idx = this.chunk.constants.indexOf(value);
+    if (idx !== -1) return idx;
+    this.chunk.constants.push(value);
+    return this.chunk.constants.length - 1;
+  }
+  addName(name) {
+    const idx = this.chunk.names.indexOf(name);
+    if (idx !== -1) return idx;
+    this.chunk.names.push(name);
+    return this.chunk.names.length - 1;
+  }
+  emit(opcode, operand, line) {
+    const idx = this.chunk.instructions.length;
+    this.chunk.instructions.push({ opcode, operand, line: line ?? 0 });
+    return idx;
+  }
+  /**
+   * Emit a JUMP placeholder and return its index for later patching.
+   */
+  emitJump(opcode, line) {
+    return this.emit(opcode, -1, line);
+  }
+  /**
+   * Patch a previously emitted jump instruction to point to the current position.
+   */
+  patchJump(jumpIndex) {
+    this.chunk.instructions[jumpIndex].operand = this.chunk.instructions.length;
+  }
+  /**
+   * Get the line number from an AST node if available.
+   * For now we use 0 as default; AST nodes don't carry line info yet.
+   */
+  getLine(_node) {
+    return 0;
+  }
+  // ─── Statement compilation ────────────────────────────────────
+  compileStatement(stmt, isLast = false) {
+    const line = this.getLine(stmt);
+    switch (stmt.kind) {
+      case "LetStatement":
+        this.compileLetStatement(stmt, line);
+        break;
+      case "ExpressionStatement":
+        this.compileExpression(stmt.expression, line);
+        if (!isLast) {
+          this.emit(4 /* POP */, void 0, line);
+        }
+        break;
+      case "FunctionDeclaration":
+        this.compileFunctionDeclaration(stmt, line);
+        break;
+      case "ReturnStatement":
+        this.compileReturnStatement(stmt, line);
+        break;
+      case "IfStatement":
+        this.compileIfStatement(stmt, line);
+        break;
+      case "WhileStatement":
+        this.compileWhileStatement(stmt, line);
+        break;
+      case "ForStatement":
+        this.compileForStatement(stmt, line);
+        break;
+      case "BlockStatement":
+        this.compileBlock(stmt.body, line);
+        break;
+      case "ClassDeclaration":
+        this.compileClassDeclaration(stmt, line);
+        break;
+      case "ImportStatement":
+        break;
+      case "ExportStatement":
+        this.compileStatement(stmt.declaration);
+        break;
+    }
+  }
+  compileBlock(statements, line) {
+    for (const stmt of statements) {
+      this.compileStatement(stmt);
+    }
+  }
+  compileLetStatement(stmt, line) {
+    this.compileExpression(stmt.value, line);
+    const nameIdx = this.addName(stmt.name.value);
+    if (this.functionDepth > 0) {
+      this.locals.add(stmt.name.value);
+      this.emit(11 /* STORE */, nameIdx, line);
+    } else {
+      this.emit(14 /* DEFINE_GLOBAL */, nameIdx, line);
+    }
+  }
+  compileFunctionDeclaration(stmt, line) {
+    const bodyChunk = this.compileFunctionBody(
+      stmt.params.map((p) => p.value),
+      stmt.body
+    );
+    const funcInfo = {
+      name: stmt.name.value,
+      params: stmt.params.map((p) => p.value),
+      body: bodyChunk
+    };
+    const constIdx = this.addConstant(funcInfo);
+    this.emit(63 /* MAKE_FUNCTION */, constIdx, line);
+    const nameIdx = this.addName(stmt.name.value);
+    this.emit(14 /* DEFINE_GLOBAL */, nameIdx, line);
+  }
+  compileReturnStatement(stmt, line) {
+    if (stmt.value) {
+      this.compileExpression(stmt.value, line);
+    } else {
+      this.emit(1 /* PUSH_NULL */, void 0, line);
+    }
+    this.emit(62 /* RETURN */, void 0, line);
+  }
+  compileIfStatement(stmt, line) {
+    this.compileExpression(stmt.condition, line);
+    const jumpToElse = this.emitJump(51 /* JUMP_IF_FALSE */, line);
+    this.compileBlock(stmt.consequence, line);
+    const jumpToEnd = this.emitJump(50 /* JUMP */, line);
+    this.patchJump(jumpToElse);
+    if (stmt.alternative) {
+      this.compileBlock(stmt.alternative, line);
+    }
+    this.patchJump(jumpToEnd);
+  }
+  compileWhileStatement(stmt, line) {
+    const loopStart = this.chunk.instructions.length;
+    this.compileExpression(stmt.condition, line);
+    const jumpOut = this.emitJump(51 /* JUMP_IF_FALSE */, line);
+    this.compileBlock(stmt.body, line);
+    this.emit(50 /* JUMP */, loopStart, line);
+    this.patchJump(jumpOut);
+  }
+  compileForStatement(stmt, line) {
+    if (stmt.iterable.kind === "RangeExpression") {
+      const range = stmt.iterable;
+      const varNameIdx2 = this.addName(stmt.variable.value);
+      this.compileExpression(range.start, line);
+      this.emit(14 /* DEFINE_GLOBAL */, varNameIdx2, line);
+      const endName = `_end_${stmt.variable.value}`;
+      const endNameIdx = this.addName(endName);
+      this.compileExpression(range.end, line);
+      this.emit(14 /* DEFINE_GLOBAL */, endNameIdx, line);
+      const loopStart2 = this.chunk.instructions.length;
+      this.emit(12 /* LOAD_GLOBAL */, varNameIdx2, line);
+      this.emit(12 /* LOAD_GLOBAL */, endNameIdx, line);
+      this.emit(35 /* LTE */, void 0, line);
+      const jumpOut2 = this.emitJump(51 /* JUMP_IF_FALSE */, line);
+      this.compileBlock(stmt.body, line);
+      this.emit(12 /* LOAD_GLOBAL */, varNameIdx2, line);
+      this.emit(0 /* PUSH_CONST */, this.addConstant(1), line);
+      this.emit(20 /* ADD */, void 0, line);
+      this.emit(13 /* STORE_GLOBAL */, varNameIdx2, line);
+      this.emit(4 /* POP */, void 0, line);
+      this.emit(50 /* JUMP */, loopStart2, line);
+      this.patchJump(jumpOut2);
+      return;
+    }
+    this.compileExpression(stmt.iterable, line);
+    const listTempName = `_list_${stmt.variable.value}`;
+    const listTempIdx = this.addName(listTempName);
+    this.emit(14 /* DEFINE_GLOBAL */, listTempIdx, line);
+    const idxTempName = `_idx_${stmt.variable.value}`;
+    const idxTempIdx = this.addName(idxTempName);
+    this.emit(0 /* PUSH_CONST */, this.addConstant(0), line);
+    this.emit(14 /* DEFINE_GLOBAL */, idxTempIdx, line);
+    const lenTempName = `_len_${stmt.variable.value}`;
+    const lenTempIdx = this.addName(lenTempName);
+    this.emit(12 /* LOAD_GLOBAL */, listTempIdx, line);
+    this.emit(0 /* PUSH_CONST */, this.addConstant("length"), line);
+    this.emit(74 /* MEMBER_GET */, void 0, line);
+    this.emit(14 /* DEFINE_GLOBAL */, lenTempIdx, line);
+    const loopStart = this.chunk.instructions.length;
+    this.emit(12 /* LOAD_GLOBAL */, idxTempIdx, line);
+    this.emit(12 /* LOAD_GLOBAL */, lenTempIdx, line);
+    this.emit(33 /* LT */, void 0, line);
+    const jumpOut = this.emitJump(51 /* JUMP_IF_FALSE */, line);
+    const varNameIdx = this.addName(stmt.variable.value);
+    this.emit(12 /* LOAD_GLOBAL */, listTempIdx, line);
+    this.emit(12 /* LOAD_GLOBAL */, idxTempIdx, line);
+    this.emit(72 /* INDEX_GET */, void 0, line);
+    this.emit(14 /* DEFINE_GLOBAL */, varNameIdx, line);
+    this.compileBlock(stmt.body, line);
+    this.emit(12 /* LOAD_GLOBAL */, idxTempIdx, line);
+    this.emit(0 /* PUSH_CONST */, this.addConstant(1), line);
+    this.emit(20 /* ADD */, void 0, line);
+    this.emit(13 /* STORE_GLOBAL */, idxTempIdx, line);
+    this.emit(4 /* POP */, void 0, line);
+    this.emit(50 /* JUMP */, loopStart, line);
+    this.patchJump(jumpOut);
+  }
+  compileClassDeclaration(stmt, line) {
+    const className = stmt.name.value;
+    const propNames = stmt.properties.map((p) => p.name.value);
+    const methods = stmt.methods.map((m) => ({
+      name: m.name.value,
+      params: m.params.map((p) => p.value),
+      body: this.compileFunctionBody(
+        m.params.map((p) => p.value),
+        m.body
+      )
+    }));
+    const classInfo = {
+      kind: "VmClassInfo",
+      className,
+      propNames,
+      methods
+    };
+    const constIdx = this.addConstant(classInfo);
+    this.emit(0 /* PUSH_CONST */, constIdx, line);
+    const nameIdx = this.addName(className);
+    this.emit(14 /* DEFINE_GLOBAL */, nameIdx, line);
+  }
+  // ─── Expression compilation ───────────────────────────────────
+  compileExpression(expr, line) {
+    const l = line ?? this.getLine(expr);
+    switch (expr.kind) {
+      case "Identifier":
+        this.compileIdentifier(expr, l);
+        break;
+      case "NumberLiteral":
+        this.compileNumberLiteral(expr, l);
+        break;
+      case "StringLiteral":
+        this.compileStringLiteral(expr, l);
+        break;
+      case "BooleanLiteral":
+        this.compileBooleanLiteral(expr, l);
+        break;
+      case "NullLiteral":
+        this.emit(1 /* PUSH_NULL */, void 0, l);
+        break;
+      case "ListLiteral":
+        this.compileListLiteral(expr, l);
+        break;
+      case "ObjectLiteral":
+        this.compileObjectLiteral(expr, l);
+        break;
+      case "InfixExpression":
+        this.compileInfixExpression(expr, l);
+        break;
+      case "PrefixExpression":
+        this.compilePrefixExpression(expr, l);
+        break;
+      case "CallExpression":
+        this.compileCallExpression(expr, l);
+        break;
+      case "MemberExpression":
+        this.compileMemberExpression(expr, l);
+        break;
+      case "IndexExpression":
+        this.compileIndexExpression(expr, l);
+        break;
+      case "AssignmentExpression":
+        this.compileAssignmentExpression(expr, l);
+        break;
+      case "FunctionExpression":
+        this.compileFunctionExpression(expr, l);
+        break;
+      case "NewExpression":
+        this.compileNewExpression(expr, l);
+        break;
+      case "ThisExpression":
+        this.compileThisExpression(l);
+        break;
+      case "RangeExpression":
+        this.compileExpression(expr.start, l);
+        this.compileExpression(expr.end, l);
+        break;
+    }
+  }
+  compileIdentifier(expr, line) {
+    const nameIdx = this.addName(expr.value);
+    if (this.locals.has(expr.value)) {
+      this.emit(10 /* LOAD */, nameIdx, line);
+    } else {
+      this.emit(12 /* LOAD_GLOBAL */, nameIdx, line);
+    }
+  }
+  compileNumberLiteral(expr, line) {
+    const constIdx = this.addConstant(expr.value);
+    this.emit(0 /* PUSH_CONST */, constIdx, line);
+  }
+  compileStringLiteral(expr, line) {
+    const constIdx = this.addConstant(expr.value);
+    this.emit(0 /* PUSH_CONST */, constIdx, line);
+  }
+  compileBooleanLiteral(expr, line) {
+    if (expr.value) {
+      this.emit(2 /* PUSH_TRUE */, void 0, line);
+    } else {
+      this.emit(3 /* PUSH_FALSE */, void 0, line);
+    }
+  }
+  compileListLiteral(expr, line) {
+    for (const elem of expr.elements) {
+      this.compileExpression(elem, line);
+    }
+    this.emit(70 /* MAKE_LIST */, expr.elements.length, line);
+  }
+  compileObjectLiteral(expr, line) {
+    const entries = Array.from(expr.properties.entries());
+    for (const [key, value] of entries) {
+      this.emit(0 /* PUSH_CONST */, this.addConstant(key), line);
+      this.compileExpression(value, line);
+    }
+    this.emit(71 /* MAKE_OBJECT */, entries.length, line);
+  }
+  compileInfixExpression(expr, line) {
+    this.compileExpression(expr.left, line);
+    this.compileExpression(expr.right, line);
+    const opMap = {
+      "+": 20 /* ADD */,
+      "-": 21 /* SUB */,
+      "*": 22 /* MUL */,
+      "/": 23 /* DIV */,
+      "%": 24 /* MOD */,
+      "==": 30 /* EQ */,
+      "!=": 31 /* NEQ */,
+      ">": 32 /* GT */,
+      "<": 33 /* LT */,
+      ">=": 34 /* GTE */,
+      "<=": 35 /* LTE */,
+      "&&": 40 /* AND */,
+      "||": 41 /* OR */
+    };
+    const opcode = opMap[expr.operator];
+    if (opcode !== void 0) {
+      this.emit(opcode, void 0, line);
+    } else {
+      throw new Error(`Unknown infix operator: ${expr.operator}`);
+    }
+  }
+  compilePrefixExpression(expr, line) {
+    this.compileExpression(expr.right, line);
+    switch (expr.operator) {
+      case "-":
+        this.emit(25 /* NEG */, void 0, line);
+        break;
+      case "!":
+        this.emit(42 /* NOT */, void 0, line);
+        break;
+      default:
+        throw new Error(`Unknown prefix operator: ${expr.operator}`);
+    }
+  }
+  compileCallExpression(expr, line) {
+    if (expr.callee.kind === "MemberExpression") {
+      const memberExpr = expr.callee;
+      this.compileExpression(memberExpr.object, line);
+      this.emit(0 /* PUSH_CONST */, this.addConstant(memberExpr.property.value), line);
+      this.emit(74 /* MEMBER_GET */, void 0, line);
+      for (const arg of expr.args) {
+        this.compileExpression(arg, line);
+      }
+      this.emit(60 /* CALL */, expr.args.length, line);
+    } else {
+      this.compileExpression(expr.callee, line);
+      for (const arg of expr.args) {
+        this.compileExpression(arg, line);
+      }
+      this.emit(60 /* CALL */, expr.args.length, line);
+    }
+  }
+  compileMemberExpression(expr, line) {
+    this.compileExpression(expr.object, line);
+    this.emit(0 /* PUSH_CONST */, this.addConstant(expr.property.value), line);
+    this.emit(74 /* MEMBER_GET */, void 0, line);
+  }
+  compileIndexExpression(expr, line) {
+    this.compileExpression(expr.object, line);
+    this.compileExpression(expr.index, line);
+    this.emit(72 /* INDEX_GET */, void 0, line);
+  }
+  compileAssignmentExpression(expr, line) {
+    this.compileExpression(expr.value, line);
+    if (expr.target.kind === "Identifier") {
+      const nameIdx = this.addName(expr.target.value);
+      if (this.locals.has(expr.target.value)) {
+        this.emit(11 /* STORE */, nameIdx, line);
+      } else {
+        this.emit(13 /* STORE_GLOBAL */, nameIdx, line);
+      }
+    } else if (expr.target.kind === "MemberExpression") {
+      this.compileExpression(expr.target.object, line);
+      this.emit(0 /* PUSH_CONST */, this.addConstant(expr.target.property.value), line);
+      throw new Error("Member assignment not yet supported in bytecode compiler");
+    } else {
+      throw new Error(`Invalid assignment target: ${expr.target.kind}`);
+    }
+  }
+  compileFunctionExpression(expr, line) {
+    const bodyChunk = this.compileFunctionBody(
+      expr.params.map((p) => p.value),
+      expr.body
+    );
+    const funcInfo = {
+      name: "<fn>",
+      params: expr.params.map((p) => p.value),
+      body: bodyChunk
+    };
+    const constIdx = this.addConstant(funcInfo);
+    this.emit(63 /* MAKE_FUNCTION */, constIdx, line);
+  }
+  compileNewExpression(expr, line) {
+    for (const arg of expr.args) {
+      this.compileExpression(arg, line);
+    }
+    this.compileExpression(expr.className, line);
+    this.emit(60 /* CALL */, expr.args.length, line);
+  }
+  compileThisExpression(line) {
+    const nameIdx = this.addName("this");
+    this.emit(10 /* LOAD */, nameIdx, line);
+  }
+};
+
 // src/cli/commands/compile.ts
-function compileFile(filePath, cwd) {
+function compileFile(filePath, cwd, options) {
   const fullPath = resolve(cwd, filePath);
   if (!existsSync(fullPath)) {
     logger.error(`File not found: ${filePath}`);
@@ -814,10 +1328,36 @@ function compileFile(filePath, cwd) {
   }
   try {
     const source = readFileSync(fullPath, "utf-8");
-    const tokens = new Tokenizer(source).tokenize();
-    new Parser(source).parse();
-    logger.info(`Compiling: ${filePath}`);
-    logger.success("Compilation successful!");
+    const program = new Parser(source).parse();
+    if (options?.bytecode) {
+      const compiler = new BytecodeCompiler();
+      const chunk = compiler.compile(program);
+      const output = {
+        instructions: chunk.instructions.map((inst, i) => ({
+          offset: i,
+          opcode: opcodeName(inst.opcode),
+          opcodeValue: inst.opcode,
+          operand: inst.operand,
+          line: inst.line
+        })),
+        constants: chunk.constants.map((c) => {
+          if (typeof c === "object" && c !== null && "kind" in c) {
+            return { kind: c.kind, summary: JSON.stringify(c).slice(0, 80) };
+          }
+          return c;
+        }),
+        names: chunk.names,
+        instructionCount: chunk.instructions.length,
+        constantCount: chunk.constants.length
+      };
+      logger.info(`Compiling to bytecode: ${filePath}`);
+      console.log(JSON.stringify(output, null, 2));
+      logger.success(`Bytecode compilation successful (${chunk.instructions.length} instructions)`);
+    } else {
+      new Parser(source).parse();
+      logger.info(`Compiling: ${filePath}`);
+      logger.success("Compilation successful!");
+    }
   } catch (err) {
     logger.error(`Compilation failed: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
@@ -1303,6 +1843,453 @@ var Optimizer = class {
   }
 };
 
+// src/compiler/bytecode/vm.ts
+var VmClass = class {
+  constructor(info) {
+    this.info = info;
+  }
+};
+function isVmClassInfo(v) {
+  return typeof v === "object" && v !== null && v.kind === "VmClassInfo";
+}
+var VM = class {
+  stack = [];
+  globals = /* @__PURE__ */ new Map();
+  frames = [];
+  currentFrame;
+  constructor() {
+    this.registerBuiltins();
+  }
+  /**
+   * Execute a bytecode chunk and return the final result.
+   */
+  execute(chunk) {
+    this.frames = [{
+      chunk,
+      ip: 0,
+      locals: /* @__PURE__ */ new Map(),
+      stackBase: 0
+    }];
+    this.currentFrame = this.frames[0];
+    while (true) {
+      const frame = this.currentFrame;
+      if (frame.ip >= frame.chunk.instructions.length) {
+        if (this.frames.length === 1) {
+          return this.asRuntimeValue(this.stack.pop());
+        }
+        this.frames.pop();
+        this.currentFrame = this.frames[this.frames.length - 1];
+        this.stack.length = this.currentFrame.stackBase;
+        this.stack.push(new XNull());
+        continue;
+      }
+      const inst = frame.chunk.instructions[frame.ip];
+      frame.ip++;
+      try {
+        switch (inst.opcode) {
+          // ── Stack ───────────────────────────────────────
+          case 0 /* PUSH_CONST */:
+            this.stack.push(this.wrapConstant(frame.chunk.constants[inst.operand]));
+            break;
+          case 1 /* PUSH_NULL */:
+            this.stack.push(new XNull());
+            break;
+          case 2 /* PUSH_TRUE */:
+            this.stack.push(new XBoolean(true));
+            break;
+          case 3 /* PUSH_FALSE */:
+            this.stack.push(new XBoolean(false));
+            break;
+          case 4 /* POP */:
+            this.stack.pop();
+            break;
+          case 5 /* DUP */:
+            this.stack.push(this.stack[this.stack.length - 1]);
+            break;
+          // ── Variables ───────────────────────────────────
+          case 12 /* LOAD_GLOBAL */: {
+            const name = frame.chunk.names[inst.operand];
+            const val = this.globals.get(name);
+            if (val === void 0) throw new Error(`Undefined variable: '${name}'`);
+            this.stack.push(val);
+            break;
+          }
+          case 13 /* STORE_GLOBAL */: {
+            const name = frame.chunk.names[inst.operand];
+            this.globals.set(name, this.stack[this.stack.length - 1]);
+            break;
+          }
+          case 14 /* DEFINE_GLOBAL */: {
+            const name = frame.chunk.names[inst.operand];
+            this.globals.set(name, this.stack.pop());
+            break;
+          }
+          case 10 /* LOAD */: {
+            const name = frame.chunk.names[inst.operand];
+            const val = frame.locals.get(name);
+            if (val === void 0) throw new Error(`Undefined local: '${name}'`);
+            this.stack.push(val);
+            break;
+          }
+          case 11 /* STORE */: {
+            const name = frame.chunk.names[inst.operand];
+            frame.locals.set(name, this.asRuntimeValue(this.stack[this.stack.length - 1]));
+            break;
+          }
+          // ── Arithmetic ──────────────────────────────────
+          case 20 /* ADD */: {
+            const b = this.asRuntimeValue(this.stack.pop());
+            const a = this.asRuntimeValue(this.stack.pop());
+            this.stack.push(this.evalAdd(a, b));
+            break;
+          }
+          case 21 /* SUB */: {
+            const b = this.popNum();
+            const a = this.popNum();
+            this.stack.push(new XNumber(a - b));
+            break;
+          }
+          case 22 /* MUL */: {
+            const b = this.popNum();
+            const a = this.popNum();
+            this.stack.push(new XNumber(a * b));
+            break;
+          }
+          case 23 /* DIV */: {
+            const b = this.popNum();
+            const a = this.popNum();
+            this.stack.push(new XNumber(a / b));
+            break;
+          }
+          case 24 /* MOD */: {
+            const b = this.popNum();
+            const a = this.popNum();
+            this.stack.push(new XNumber(a % b));
+            break;
+          }
+          case 25 /* NEG */: {
+            this.stack.push(new XNumber(-this.popNum()));
+            break;
+          }
+          // ── Comparison ──────────────────────────────────
+          case 30 /* EQ */: {
+            const b = this.asRuntimeValue(this.stack.pop());
+            const a = this.asRuntimeValue(this.stack.pop());
+            this.stack.push(new XBoolean(valuesEqual(a, b)));
+            break;
+          }
+          case 31 /* NEQ */: {
+            const b = this.asRuntimeValue(this.stack.pop());
+            const a = this.asRuntimeValue(this.stack.pop());
+            this.stack.push(new XBoolean(!valuesEqual(a, b)));
+            break;
+          }
+          case 32 /* GT */: {
+            const b = this.popNum();
+            const a = this.popNum();
+            this.stack.push(new XBoolean(a > b));
+            break;
+          }
+          case 33 /* LT */: {
+            const b = this.popNum();
+            const a = this.popNum();
+            this.stack.push(new XBoolean(a < b));
+            break;
+          }
+          case 34 /* GTE */: {
+            const b = this.popNum();
+            const a = this.popNum();
+            this.stack.push(new XBoolean(a >= b));
+            break;
+          }
+          case 35 /* LTE */: {
+            const b = this.popNum();
+            const a = this.popNum();
+            this.stack.push(new XBoolean(a <= b));
+            break;
+          }
+          // ── Logic ───────────────────────────────────────
+          case 40 /* AND */: {
+            const b = this.asRuntimeValue(this.stack.pop());
+            const a = this.asRuntimeValue(this.stack.pop());
+            this.stack.push(new XBoolean(isTruthy(a) && isTruthy(b)));
+            break;
+          }
+          case 41 /* OR */: {
+            const b = this.asRuntimeValue(this.stack.pop());
+            const a = this.asRuntimeValue(this.stack.pop());
+            this.stack.push(new XBoolean(isTruthy(a) || isTruthy(b)));
+            break;
+          }
+          case 42 /* NOT */: {
+            this.stack.push(new XBoolean(!isTruthy(this.asRuntimeValue(this.stack.pop()))));
+            break;
+          }
+          // ── Control flow ────────────────────────────────
+          case 50 /* JUMP */:
+            frame.ip = inst.operand;
+            break;
+          case 51 /* JUMP_IF_FALSE */:
+            if (!isTruthy(this.asRuntimeValue(this.stack.pop()))) {
+              frame.ip = inst.operand;
+            }
+            break;
+          case 52 /* JUMP_IF_TRUE */:
+            if (isTruthy(this.asRuntimeValue(this.stack.pop()))) {
+              frame.ip = inst.operand;
+            }
+            break;
+          // ── Functions ───────────────────────────────────
+          case 63 /* MAKE_FUNCTION */:
+            this.stack.push(frame.chunk.constants[inst.operand]);
+            break;
+          case 60 /* CALL */: {
+            const argCount = inst.operand;
+            this.executeCall(argCount);
+            break;
+          }
+          case 62 /* RETURN */: {
+            const retVal = this.asRuntimeValue(this.stack.pop());
+            const returningFrame = this.frames.pop();
+            if (this.frames.length === 0) return retVal;
+            this.currentFrame = this.frames[this.frames.length - 1];
+            this.stack.length = returningFrame.stackBase;
+            this.stack.push(retVal);
+            break;
+          }
+          // ── Data structures ─────────────────────────────
+          case 70 /* MAKE_LIST */: {
+            const count = inst.operand;
+            const elements = [];
+            for (let i = count - 1; i >= 0; i--) {
+              elements[i] = this.asRuntimeValue(this.stack.pop());
+            }
+            this.stack.push(new XList(elements));
+            break;
+          }
+          case 71 /* MAKE_OBJECT */: {
+            const count = inst.operand;
+            const props = /* @__PURE__ */ new Map();
+            for (let i = 0; i < count; i++) {
+              const val = this.asRuntimeValue(this.stack.pop());
+              const key = this.asRuntimeValue(this.stack.pop());
+              props.set(key.value, val);
+            }
+            this.stack.push(new XObject(props));
+            break;
+          }
+          case 72 /* INDEX_GET */: {
+            const idx = this.asRuntimeValue(this.stack.pop());
+            const obj = this.asRuntimeValue(this.stack.pop());
+            this.stack.push(this.evalIndexGet(obj, idx));
+            break;
+          }
+          case 73 /* INDEX_SET */: {
+            const val = this.asRuntimeValue(this.stack.pop());
+            const idx = this.asRuntimeValue(this.stack.pop());
+            const obj = this.asRuntimeValue(this.stack.pop());
+            if (obj instanceof XList && idx instanceof XNumber) {
+              obj.elements[idx.value] = val;
+            }
+            this.stack.push(val);
+            break;
+          }
+          case 74 /* MEMBER_GET */: {
+            const prop = this.asRuntimeValue(this.stack.pop());
+            const obj = this.asRuntimeValue(this.stack.pop());
+            this.stack.push(this.evalMemberGet(obj, prop));
+            break;
+          }
+          // ── Misc ────────────────────────────────────────
+          case 99 /* HALT */: {
+            const result = this.stack.pop();
+            return this.asRuntimeValue(result);
+          }
+          default:
+            throw new Error(`Unknown opcode: ${inst.opcode}`);
+        }
+      } catch (err) {
+        throw new Error(
+          `VM error at ip=${frame.ip - 1} op=${inst.opcode}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+  }
+  // ─── Call execution ────────────────────────────────────────────
+  executeCall(argCount) {
+    const args = [];
+    for (let i = 0; i < argCount; i++) {
+      args.unshift(this.asRuntimeValue(this.stack.pop()));
+    }
+    const calleeRaw = this.stack.pop();
+    const callee = this.asRuntimeValue(calleeRaw);
+    if (isCompiledFunction(calleeRaw)) {
+      const func = calleeRaw;
+      this.pushCallFrame(func.body, func.params, args);
+      return;
+    }
+    if (callee instanceof XBuiltinFunction) {
+      const env = this.buildEnv();
+      this.stack.push(callee.fn(args, env));
+      return;
+    }
+    if (calleeRaw instanceof VmClass) {
+      this.instantiateClass(calleeRaw, args);
+      return;
+    }
+    if (callee instanceof XClass) {
+      const fields = /* @__PURE__ */ new Map();
+      for (const [propName] of callee.properties) {
+        fields.set(propName, new XNull());
+      }
+      this.stack.push(new XInstance(callee, fields));
+      return;
+    }
+    if (isVmClassInfo(calleeRaw)) {
+      const vmClass = new VmClass(calleeRaw);
+      this.instantiateClass(vmClass, args);
+      return;
+    }
+    throw new Error(`Not callable: ${typeof calleeRaw}`);
+  }
+  /**
+   * Create and push a new call frame for a bytecode function.
+   */
+  pushCallFrame(body, params, args) {
+    const frame = {
+      chunk: body,
+      ip: 0,
+      locals: /* @__PURE__ */ new Map(),
+      stackBase: this.stack.length
+    };
+    for (let i = 0; i < params.length; i++) {
+      frame.locals.set(params[i], args[i] || new XNull());
+    }
+    this.frames.push(frame);
+    this.currentFrame = frame;
+  }
+  /**
+   * Instantiate a VmClass: create fields and call init method.
+   */
+  instantiateClass(vmClass, args) {
+    const info = vmClass.info;
+    const propMap = /* @__PURE__ */ new Map();
+    for (const pn of info.propNames) {
+      propMap.set(pn, null);
+    }
+    const methodMap = /* @__PURE__ */ new Map();
+    for (const m of info.methods) {
+      const xfn = new XFunction(m.name, m.params, [], new Environment());
+      xfn._vmMethod = m;
+      methodMap.set(m.name, xfn);
+    }
+    const klass = new XClass(info.className, propMap, methodMap);
+    const fields = /* @__PURE__ */ new Map();
+    for (const pn of info.propNames) {
+      fields.set(pn, new XNull());
+    }
+    const instance = new XInstance(klass, fields);
+    const initMethod = info.methods.find((m) => m.name === "init");
+    if (initMethod) {
+      this.stack.push(instance);
+      const initArgs = [instance, ...args];
+      const frame = {
+        chunk: initMethod.body,
+        ip: 0,
+        locals: /* @__PURE__ */ new Map(),
+        stackBase: this.stack.length
+      };
+      for (let i = 0; i < initMethod.params.length; i++) {
+        frame.locals.set(initMethod.params[i], initArgs[i] || new XNull());
+      }
+      this.frames.push(frame);
+      this.currentFrame = frame;
+    } else {
+      this.stack.push(instance);
+    }
+  }
+  // ─── Helpers ──────────────────────────────────────────────────
+  popNum() {
+    const v = this.asRuntimeValue(this.stack.pop());
+    if (v instanceof XNumber) return v.value;
+    if (v instanceof XBoolean) return v.value ? 1 : 0;
+    if (v instanceof XNull) return 0;
+    return Number(v.value) || 0;
+  }
+  asRuntimeValue(v) {
+    if (v === null || v === void 0) return new XNull();
+    if (v instanceof XNumber || v instanceof XString || v instanceof XBoolean || v instanceof XNull || v instanceof XList || v instanceof XObject || v instanceof XFunction || v instanceof XBuiltinFunction || v instanceof XClass || v instanceof XInstance || v instanceof VmClass) {
+      return v instanceof VmClass ? new XNull() : v;
+    }
+    if (typeof v === "number") return new XNumber(v);
+    if (typeof v === "string") return new XString(v);
+    if (typeof v === "boolean") return new XBoolean(v);
+    return new XNull();
+  }
+  /**
+   * Wrap a constant pool value into a RuntimeValue.
+   * CompiledFunction and VmClassInfo objects pass through without wrapping.
+   */
+  wrapConstant(c) {
+    if (c === null) return new XNull();
+    if (typeof c === "number") return new XNumber(c);
+    if (typeof c === "string") return new XString(c);
+    if (typeof c === "boolean") return new XBoolean(c);
+    return c;
+  }
+  evalAdd(a, b) {
+    if (a instanceof XString || b instanceof XString) {
+      const aStr = a instanceof XString ? a.value : String(a.value ?? "");
+      const bStr = b instanceof XString ? b.value : String(b.value ?? "");
+      return new XString(aStr + bStr);
+    }
+    const aNum = a instanceof XNumber ? a.value : 0;
+    const bNum = b instanceof XNumber ? b.value : 0;
+    return new XNumber(aNum + bNum);
+  }
+  evalIndexGet(obj, idx) {
+    if (obj instanceof XList && idx instanceof XNumber) {
+      return obj.elements[idx.value] || new XNull();
+    }
+    if (obj instanceof XString && idx instanceof XNumber) {
+      return new XString(obj.value[idx.value] || "");
+    }
+    return new XNull();
+  }
+  evalMemberGet(obj, prop) {
+    const propName = prop instanceof XString ? prop.value : String(prop.value ?? "");
+    if (obj instanceof XInstance) {
+      if (obj.fields.has(propName)) return obj.fields.get(propName);
+      if (obj.klass.methods.has(propName)) return obj.klass.methods.get(propName);
+      return new XNull();
+    }
+    if (obj instanceof XObject) {
+      return obj.properties.get(propName) || new XNull();
+    }
+    if (obj instanceof XList && propName === "length") {
+      return new XNumber(obj.elements.length);
+    }
+    return new XNull();
+  }
+  /**
+   * Build an Environment from the VM's globals for builtin calls.
+   */
+  buildEnv() {
+    const env = new Environment();
+    for (const [key, val] of this.globals) {
+      env.define(key, val);
+    }
+    return env;
+  }
+  registerBuiltins() {
+    const env = new Environment();
+    registerBuiltins(env);
+    for (const [name, value] of env.getLocalEntries()) {
+      this.globals.set(name, value);
+    }
+  }
+};
+
 // src/compiler/codegen/interpreter.ts
 var Interpreter = class {
   globalEnv;
@@ -1313,10 +2300,12 @@ var Interpreter = class {
   currentFile;
   moduleSystem;
   exportedSymbols = /* @__PURE__ */ new Set();
+  useVM;
   constructor(source, options) {
     this.moduleMode = options?.moduleMode ?? false;
     this.currentFile = options?.currentFile ?? null;
     this.moduleSystem = options?.moduleSystem ?? null;
+    this.useVM = options?.vm ?? false;
     this.parser = new Parser(source);
     this.program = this.parser.parse();
     if (options?.optimize !== false) {
@@ -1328,6 +2317,12 @@ var Interpreter = class {
     registerBuiltins(this.globalEnv);
   }
   interpret() {
+    if (this.useVM) {
+      const compiler = new BytecodeCompiler();
+      const chunk = compiler.compile(this.program);
+      const vm = new VM();
+      return vm.execute(chunk);
+    }
     let result = new XNull();
     for (const stmt of this.program.body) {
       result = this.evalStatement(stmt);
@@ -1773,7 +2768,7 @@ var ModuleSystem = class {
 };
 
 // src/cli/commands/run.ts
-function runFile(filePath, cwd) {
+function runFile(filePath, cwd, options) {
   const fullPath = resolve3(cwd, filePath);
   if (!existsSync3(fullPath)) {
     logger.error(`File not found: ${filePath}`);
@@ -1781,9 +2776,18 @@ function runFile(filePath, cwd) {
   }
   try {
     const source = readFileSync3(fullPath, "utf-8");
-    const basePath = dirname2(fullPath);
-    const moduleSystem = new ModuleSystem(basePath);
-    new Interpreter(source, { currentFile: fullPath, moduleSystem }).interpret();
+    if (options?.vm) {
+      const program = new Parser(source).parse();
+      const compiler = new BytecodeCompiler();
+      const chunk = compiler.compile(program);
+      const vm = new VM();
+      vm.execute(chunk);
+      logger.success("Execution completed (VM mode).");
+    } else {
+      const basePath = dirname2(fullPath);
+      const moduleSystem = new ModuleSystem(basePath);
+      new Interpreter(source, { currentFile: fullPath, moduleSystem }).interpret();
+    }
   } catch (err) {
     logger.error(`Runtime error: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
@@ -1872,8 +2876,8 @@ function createCLI() {
   const program = new Command();
   program.name("xcode").description("XCODE Programming Language").version("0.1.0");
   program.command("init <name>").description("Create a new XCODE project").action((name) => initProject(name, process.cwd()));
-  program.command("compile <file>").description("Compile an XCODE source file").action((file) => compileFile(file, process.cwd()));
-  program.command("run <file>").description("Run an XCODE source file").action((file) => runFile(file, process.cwd()));
+  program.command("compile <file>").description("Compile an XCODE source file").option("--bytecode", "Output compiled bytecode as JSON").action((file, options) => compileFile(file, process.cwd(), options));
+  program.command("run <file>").description("Run an XCODE source file").option("--vm", "Use bytecode VM instead of tree-walking interpreter").action((file, options) => runFile(file, process.cwd(), options));
   program.command("repl").description("Start interactive REPL shell").action(() => startRepl());
   program.command("install <package>").description("Install a package").action((pkg) => installPackage(pkg, process.cwd()));
   return program;

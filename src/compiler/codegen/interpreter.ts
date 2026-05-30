@@ -13,12 +13,16 @@ import { registerBuiltins } from '../../runtime/builtins/index';
 import { typeToString } from '../semantic/analyzer';
 import { ModuleSystem } from '../../runtime/module';
 import { Optimizer } from '../optimizer/optimizer';
+import { BytecodeCompiler } from '../bytecode/compiler';
+import { VM } from '../bytecode/vm';
 
 export interface InterpreterOptions {
   moduleMode?: boolean;
   currentFile?: string;
   moduleSystem?: ModuleSystem;
   optimize?: boolean;
+  /** Use bytecode VM internally instead of tree-walking interpreter */
+  vm?: boolean;
 }
 
 export class Interpreter {
@@ -30,11 +34,13 @@ export class Interpreter {
   private currentFile: string | null;
   private moduleSystem: ModuleSystem | null;
   private exportedSymbols: Set<string> = new Set();
+  private useVM: boolean;
 
   constructor(source: string, options?: InterpreterOptions) {
     this.moduleMode = options?.moduleMode ?? false;
     this.currentFile = options?.currentFile ?? null;
     this.moduleSystem = options?.moduleSystem ?? null;
+    this.useVM = options?.vm ?? false;
     this.parser = new Parser(source);
     this.program = this.parser.parse();
     if (options?.optimize !== false) {
@@ -47,6 +53,14 @@ export class Interpreter {
   }
 
   interpret(): RuntimeValue {
+    // Use bytecode VM if enabled
+    if (this.useVM) {
+      const compiler = new BytecodeCompiler();
+      const chunk = compiler.compile(this.program);
+      const vm = new VM();
+      return vm.execute(chunk);
+    }
+
     let result: RuntimeValue = new XNull();
     for (const stmt of this.program.body) {
       result = this.evalStatement(stmt);

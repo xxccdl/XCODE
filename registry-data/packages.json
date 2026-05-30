@@ -6,8 +6,8 @@
         "version": "1.0.0",
         "description": "A test library",
         "author": "Tester",
-        "tarball": "H4sIAAAAAAAACu2UwWoDIRCGPe9TiOdWR+u6kFveIS9gjE1tEw1qSkrpuxfZEJZtSwvpsoX6XWaYX3ScYYYyNDkA0HUdLhYAxrb3eStASQlCSAScyxJrp08NoWPKOiKAa+8Zf+4PMKzp0B9C2V47T09mwjwAQCn1df/Fh/4L1RZ9wpwu/PP+M4azTRkftHnSW9vMlmxlFig7mbCx1AR/77b0MQX/6298M/9cduP5l0re1fm/lp/M/2uDMfF6b8kCk7IJbnduTW5K9NnG5IIvAqdAoY9ubDLRHfJZWfbrY+fWUceX/og+5ocQi7qyKdtImrfZalCpVCqVz3kHC1O+RAAOAAA=",
-        "publishedAt": "2026-05-30T01:42:44.342Z"
+        "tarball": "H4sIAAAAAAAACu2UwU4DIRCGOe9TEM4KA2XZxJvv4AtQihVtoQFq2jS+uyHrYbNqbLJu1kS+y0xmCAwz+YcyNDsA0HUdLhYAxrb3eStASblaCYWAcykERu38pSF0TFlHBDD1nvHn/gDDng79IZTttfP0ZGasAwCUUt/PX3yav1CdwGjyTK7hn8+fMZxtyvigzYve2maxYiuLQNnJhI2lJvhHt6XPKfhff+MH/XPZjfUvlWqr/qdyjf4vDcbE670ld5iUTXC7c2tyU6KvNiYXfElwChT66MYmE90hf2Tu+/Wxc+uo47k/oo/5KcSSfbAp20iat8V6UKlUKpWveQfRgnJ4AA4AAA==",
+        "publishedAt": "2026-05-30T02:09:26.116Z"
       }
     },
     "multi-ver": {
@@ -15,15 +15,15 @@
         "name": "multi-ver",
         "version": "0.1.0",
         "description": "First version",
-        "tarball": "H4sIAAAAAAAACu2T4WrDIBDH/ZynkHzu9DTGwB5g7yHWFrfFFDWhMPbuQ7qWkFK2kYUU6u/LHXei//P4E4oWBwCapsEpAsA0nnJWc5BCAOcCAWMi1erlpSHUh6g8Aph7z3S4O2D8p+N8DKGtso4c9YI6AEBKeXv//Gr/XNapv6CmCw++f0pxNCHig9Jvam+K1cRmVoHQo+62hujO7eyevIbO/fsbP/ifcTb1v5BVlf0/l9/4/6PAuHSqNeUzLtv+Pdqnwfhyk8qD8cF2LnWAMAKn6tYE7e0hfnderA8Rn48Wn6tNm8lkMpm/8AXHFmirAA4AAA==",
-        "publishedAt": "2026-05-30T01:42:44.648Z"
+        "tarball": "H4sIAAAAAAAACu2TUYrCMBCG89xTDH12k0lsU9gD7D1CjBLdppJEEcS7S1GhVESlli5svpcZZkIyk5+fMjI6iFhVFbQREfvxkvNSoCyK+VxIgpwXQgApxx+NkF2IyhPEoff0l/sDdP+0m3ehrFbW0YMecQ5ElFI+1l/c6S9kJYAM1uQV/rn+jEE0IcJW6Y1amWyyYROTQNlBNwtDdeOWdkXXoXEff+OJ/7ngff8XsiyT/4fyiv+PGUDuVG3yb8jr3W+0X3vj81lb3hsfbOPaDlJO8VJdmKC93cZr58f6EOF2NDtNtm0ikUgk3uEMrJX/DgAOAAA=",
+        "publishedAt": "2026-05-30T02:09:26.254Z"
       },
       "0.2.0": {
         "name": "multi-ver",
         "version": "0.2.0",
         "description": "Second version",
-        "tarball": "H4sIAAAAAAAACu2TUWrEIBCGfc4pJM+tTlxjYK/RE4ixwW2jIZoQKHv3RdKWkFK6yzakUL+XGWZE/3H4CUWbAwBVVeEYAWAd57woGQjOgTGOoCh4rJXbS0No8EH2CODee9bD/QGWf7rMlxDaSmPJpDbUAQBCiO/3z77sn4ky9jfU9Mk/3z+lOGgfcCfVi2x0tpvYxC4QOilXa6KcfTYNOXlnf/2NH/xfMLb2PxcHnvx/L9f4/y3DOLey1fkR5+3wGszjqPv8IZZH3XvjbOwAYQTmaq296k0X3jtPWjlb44+z2Xm3cROJRCJxAxcbCV8XAA4AAA==",
-        "publishedAt": "2026-05-30T01:42:44.685Z"
+        "tarball": "H4sIAAAAAAAACu2UUYrCMBCG89xTDH3WZBrbFLyGJwhplOzaRJoognh3KSpURXTplgrme5kwE5KZ/PyhjAwOIpZlCW1ExPt4XmcFR5HnsxkXBLMs5xxIMXxrhGx9kA1B7HvO/XAfQPdNu+sulNXSWLpXA/aBiEKI5/rzB/25KDmQ3pq8w5frzxgE7QNspPqVK52M1mxkFCjbK1dpqpxdmhX98c7++x0v/J+1f/2t/3NRiOj/vrzj/0MCkFpZ63QOab1dBzPd6SadtOmdbrxxtq0g5RTP2Up71ZhNuFQWWjlbwXVvchxt3EgkEon8gRNzgcvgAA4AAA==",
+        "publishedAt": "2026-05-30T02:09:26.606Z"
       }
     }
   }

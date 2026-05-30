@@ -11,9 +11,11 @@ export function createCLI(): Command {
   program.command('init <name>').description('Create a new XCODE project')
     .action((name: string) => initProject(name, process.cwd()));
   program.command('compile <file>').description('Compile an XCODE source file')
-    .action((file: string) => compileFile(file, process.cwd()));
+    .option('--bytecode', 'Output compiled bytecode as JSON')
+    .action((file: string, options: { bytecode?: boolean }) => compileFile(file, process.cwd(), options));
   program.command('run <file>').description('Run an XCODE source file')
-    .action((file: string) => runFile(file, process.cwd()));
+    .option('--vm', 'Use bytecode VM instead of tree-walking interpreter')
+    .action((file: string, options: { vm?: boolean }) => runFile(file, process.cwd(), options));
   program.command('repl').description('Start interactive REPL shell')
     .action(() => startRepl());
   program.command('install <package>').description('Install a package')
