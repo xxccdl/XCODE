@@ -5,7 +5,7 @@ import { Environment } from './environment';
 export enum ValueType {
   NUMBER = 'NUMBER', STRING = 'STRING', BOOLEAN = 'BOOLEAN', NULL = 'NULL',
   LIST = 'LIST', OBJECT = 'OBJECT', FUNCTION = 'FUNCTION', BUILTIN_FUNCTION = 'BUILTIN_FUNCTION',
-  CLASS = 'CLASS', INSTANCE = 'INSTANCE',
+  CLASS = 'CLASS', INSTANCE = 'INSTANCE', MODULE = 'MODULE',
 }
 
 export interface RuntimeValue { type: ValueType; }

@@ -22,7 +22,8 @@ export interface CustomType { kind: 'CustomType'; name: string; }
 export type Statement =
   | LetStatement | ExpressionStatement | ReturnStatement
   | IfStatement | WhileStatement | ForStatement
-  | FunctionDeclaration | BlockStatement | ClassDeclaration;
+  | FunctionDeclaration | BlockStatement | ClassDeclaration
+  | ImportStatement | ExportStatement;
 
 export type Expression =
   | Identifier | NumberLiteral | StringLiteral | BooleanLiteral | NullLiteral
@@ -151,4 +152,17 @@ export interface NewExpression {
 
 export interface ThisExpression {
   kind: 'ThisExpression';
+}
+
+// ─── Module System ───────────────────────────────────────────
+
+export interface ImportStatement {
+  kind: 'ImportStatement';
+  symbols: Identifier[] | null;  // null = import all
+  source: string;                // file path
+}
+
+export interface ExportStatement {
+  kind: 'ExportStatement';
+  declaration: LetStatement | FunctionDeclaration | ClassDeclaration;
 }

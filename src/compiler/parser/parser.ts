@@ -6,7 +6,7 @@ import {
   ForStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
   IndexExpression, AssignmentExpression, Identifier, NumberLiteral, StringLiteral,
   BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression, XType,
-  ClassDeclaration, NewExpression, ThisExpression,
+  ClassDeclaration, NewExpression, ThisExpression, ImportStatement, ExportStatement,
 } from './ast';
 
 type PrefixParseFn = () => Expression;
@@ -97,6 +97,8 @@ export class Parser {
       case TokenType.WHILE: return this.parseWhileStatement();
       case TokenType.FOR: return this.parseForStatement();
       case TokenType.CLASS: return this.parseClassDeclaration();
+      case TokenType.IMPORT: return this.parseImportStatement();
+      case TokenType.EXPORT: return this.parseExportStatement();
       default: return this.parseExpressionStatement();
     }
   }
@@ -270,6 +272,60 @@ export class Parser {
     }
 
     return { kind: 'ClassDeclaration', name, properties, methods };
+  }
+
+  // ─── Import / Export parsing ────────────────────────────────────
+
+  private parseImportStatement(): ImportStatement {
+    this.nextToken(); // consume IMPORT
+    let symbols: Identifier[] | null = null;
+
+    if (this.currentToken.type === TokenType.LBRACE) {
+      // Named import: import { a, b } from "path"
+      symbols = [];
+      this.nextToken(); // consume {
+      while (this.currentToken.type !== TokenType.RBRACE && this.currentToken.type !== TokenType.EOF) {
+        if (this.currentToken.type === TokenType.IDENTIFIER) {
+          symbols.push({ kind: 'Identifier', value: this.currentToken.lexeme });
+        } else if (this.currentToken.type !== TokenType.COMMA) {
+          throw new Error(`Expected identifier in import list but got ${this.currentToken.type} at line ${this.currentToken.line}`);
+        }
+        this.nextToken();
+      }
+      // currentToken is RBRACE
+      this.expectPeek(TokenType.FROM);
+      this.nextToken(); // consume FROM
+      this.nextToken(); // advance to STRING
+    }
+
+    // Parse source path string
+    if (this.currentToken.type !== TokenType.STRING) {
+      throw new Error(`Expected string literal for import path, got ${this.currentToken.type} at line ${this.currentToken.line}`);
+    }
+    const source = this.currentToken.value as string;
+
+    return { kind: 'ImportStatement', symbols, source };
+  }
+
+  private parseExportStatement(): ExportStatement {
+    this.nextToken(); // consume EXPORT
+
+    let declaration: LetStatement | FunctionDeclaration | ClassDeclaration;
+    switch (this.currentToken.type) {
+      case TokenType.LET:
+        declaration = this.parseLetStatement();
+        break;
+      case TokenType.FUNCTION:
+        declaration = this.parseFunctionDeclaration();
+        break;
+      case TokenType.CLASS:
+        declaration = this.parseClassDeclaration();
+        break;
+      default:
+        throw new Error(`Cannot export '${this.currentToken.type}' at line ${this.currentToken.line}`);
+    }
+
+    return { kind: 'ExportStatement', declaration };
   }
 
   private parseClassProperty(): LetStatement {
