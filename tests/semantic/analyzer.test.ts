@@ -133,13 +133,13 @@ describe('TypeChecker', () => {
   it('should detect type mismatch: Number assigned to String variable', () => {
     const errors = check('let x: String = 42');
     expect(errors.length).toBeGreaterThan(0);
-    expect(errors[0].message).toContain('类型不匹配');
+    expect(errors[0].message).toContain('Type mismatch');
   });
 
   it('should detect type mismatch: String assigned to Number variable', () => {
     const errors = check('let x: Number = "hello"');
     expect(errors.length).toBeGreaterThan(0);
-    expect(errors[0].message).toContain('类型不匹配');
+    expect(errors[0].message).toContain('Type mismatch');
   });
 
   it('should detect type mismatch: Boolean assigned to Number variable', () => {
@@ -160,13 +160,13 @@ describe('TypeChecker', () => {
   it('should detect function return type mismatch', () => {
     const errors = check('function foo(): Number {\n  return "hello"\n}');
     expect(errors.length).toBeGreaterThan(0);
-    expect(errors[0].message).toContain('函数返回类型不匹配');
+    expect(errors[0].message).toContain('Function return type mismatch');
   });
 
   it('should detect function argument type mismatch', () => {
     const errors = check('function add(a: Number, b: Number): Number {\n  return a + b\n}\nadd("x", "y")');
     expect(errors.length).toBeGreaterThan(0);
-    expect(errors[0].message).toContain('类型不匹配');
+    expect(errors[0].message).toContain('type mismatch');
   });
 
   it('should accept null assignment to typed variable', () => {
@@ -209,15 +209,15 @@ describe('Interpreter - Type Validation', () => {
   });
 
   it('should throw on runtime type mismatch', () => {
-    expect(() => run('let x: Number = "hello"')).toThrow('运行时类型错误');
+    expect(() => run('let x: Number = "hello"')).toThrow('Runtime type error');
   });
 
   it('should throw on String assigned to Number variable', () => {
-    expect(() => run('let x: Number = "not a number"')).toThrow('运行时类型错误');
+    expect(() => run('let x: Number = "not a number"')).toThrow('Runtime type error');
   });
 
   it('should throw on Boolean assigned to String variable', () => {
-    expect(() => run('let x: String = true')).toThrow('运行时类型错误');
+    expect(() => run('let x: String = true')).toThrow('Runtime type error');
   });
 
   it('should execute type-annotated function', () => {

@@ -236,7 +236,7 @@ export class Interpreter {
 
     if (!isCompatible(typeAnnotation, actualTypeName)) {
       throw new Error(
-        `运行时类型错误: 变量 '${varName}' 声明类型为 ${typeToString(typeAnnotation)}，但赋值为 ${actualTypeName} 类型`
+        `Runtime type error: variable '${varName}' declared as ${typeToString(typeAnnotation)}, but assigned value is of type ${actualTypeName}`
       );
     }
   }

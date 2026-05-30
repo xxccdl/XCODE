@@ -1,6 +1,6 @@
 import * as readline from 'readline';
 import { Interpreter } from '../../compiler/codegen/interpreter';
-import { logger } from '../../utils/logger';
+import { logger, safeWrite } from '../../utils/logger';
 import { RuntimeValue, XNumber, XString, XBoolean, XNull, XList, XObject, ValueType } from '../../runtime/values';
 
 function show(val: RuntimeValue): string {
@@ -39,7 +39,7 @@ export function startRepl(): void {
     if (trimmed === '') { rl.prompt(); return; }
     try {
       const result = new Interpreter(trimmed).interpret();
-      process.stdout.write(`\x1b[35m${show(result)}\x1b[0m\n`);
+      safeWrite(process.stdout, `\x1b[35m${show(result)}\x1b[0m\n`);
     } catch (err) { logger.error(String(err)); }
     rl.prompt();
   });

@@ -13,21 +13,29 @@ function getDefaultConfig(name) {
 }
 
 // src/utils/logger.ts
+import * as iconv from "iconv-lite";
+function safeWrite(stream, msg) {
+  if (process.platform === "win32") {
+    stream.write(iconv.encode(msg, "gb2312"));
+  } else {
+    stream.write(msg);
+  }
+}
 var logger = {
   info(msg) {
-    process.stdout.write(`\x1B[36m[INFO]\x1B[0m ${msg}
+    safeWrite(process.stdout, `\x1B[36m[INFO]\x1B[0m ${msg}
 `);
   },
   warn(msg) {
-    process.stderr.write(`\x1B[33m[WARN]\x1B[0m ${msg}
+    safeWrite(process.stderr, `\x1B[33m[WARN]\x1B[0m ${msg}
 `);
   },
   error(msg) {
-    process.stderr.write(`\x1B[31m[ERROR]\x1B[0m ${msg}
+    safeWrite(process.stderr, `\x1B[31m[ERROR]\x1B[0m ${msg}
 `);
   },
   success(msg) {
-    process.stdout.write(`\x1B[32m${msg}\x1B[0m
+    safeWrite(process.stdout, `\x1B[32m${msg}\x1B[0m
 `);
   }
 };
@@ -958,7 +966,7 @@ function registerIO(env) {
           return String(arg.value);
       }
     }).join(" ");
-    process.stdout.write(output + "\n");
+    safeWrite(process.stdout, output + "\n");
     return new XNull();
   }));
 }
@@ -1345,7 +1353,7 @@ var Interpreter = class {
     };
     if (!isCompatible(typeAnnotation, actualTypeName)) {
       throw new Error(
-        `\u8FD0\u884C\u65F6\u7C7B\u578B\u9519\u8BEF: \u53D8\u91CF '${varName}' \u58F0\u660E\u7C7B\u578B\u4E3A ${typeToString(typeAnnotation)}\uFF0C\u4F46\u8D4B\u503C\u4E3A ${actualTypeName} \u7C7B\u578B`
+        `Runtime type error: variable '${varName}' declared as ${typeToString(typeAnnotation)}, but assigned value is of type ${actualTypeName}`
       );
     }
   }
@@ -1667,7 +1675,7 @@ function startRepl() {
     }
     try {
       const result = new Interpreter(trimmed).interpret();
-      process.stdout.write(`\x1B[35m${show(result)}\x1B[0m
+      safeWrite(process.stdout, `\x1B[35m${show(result)}\x1B[0m
 `);
     } catch (err) {
       logger.error(String(err));
@@ -1693,11 +1701,18 @@ function createCLI() {
 
 // src/index.ts
 async function main() {
+  if (process.platform === "win32") {
+    try {
+      const { execSync } = await import("child_process");
+      execSync("chcp 936", { stdio: "ignore" });
+    } catch {
+    }
+  }
   const program = createCLI();
   await program.parseAsync(process.argv);
 }
 main().catch((err) => {
-  console.error("Fatal error:", err);
+  logger.error(`Fatal error: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 });
 //# sourceMappingURL=index.js.map

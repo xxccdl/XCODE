@@ -1,5 +1,6 @@
 import { Environment } from '../environment';
 import { RuntimeValue, XBuiltinFunction, XNull, XString, ValueType } from '../values';
+import { safeWrite } from '../../utils/logger';
 
 export function registerIO(env: Environment): void {
   env.define('print', new XBuiltinFunction('print', (args: RuntimeValue[]) => {
@@ -12,7 +13,7 @@ export function registerIO(env: Environment): void {
         default: return String((arg as any).value);
       }
     }).join(' ');
-    process.stdout.write(output + '\n');
+    safeWrite(process.stdout, output + '\n');
     return new XNull();
   }));
 }

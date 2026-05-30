@@ -284,7 +284,7 @@ describe('OOP Type Checker', () => {
 }
 let p = new Point()`);
     // No errors for valid construction
-    expect(errors.filter(e => e.message.includes('类'))).toHaveLength(0);
+    expect(errors).toHaveLength(0);
   });
 
   it('should report duplicate properties in class', () => {
@@ -292,7 +292,7 @@ let p = new Point()`);
   let x: Number
   let x: String
 }`);
-    expect(errors.some(e => e.message.includes('重复'))).toBe(true);
+    expect(errors.some(e => e.message.includes('Duplicate'))).toBe(true);
   });
 
   it('should accept type annotation with class type', () => {

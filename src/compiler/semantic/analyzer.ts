@@ -122,7 +122,7 @@ export class TypeChecker {
     if (stmt.typeAnnotation) {
       if (!this.typesCompatible(stmt.typeAnnotation, valueType)) {
         this.errors.push({
-          message: `类型不匹配: 变量 '${stmt.name.value}' 声明为 ${typeToString(stmt.typeAnnotation)}，但赋值为 ${typeToString(valueType)}`,
+          message: `Type mismatch: variable '${stmt.name.value}' declared as ${typeToString(stmt.typeAnnotation)}, but assigned value is ${typeToString(valueType)}`,
           line: 0,
         });
       }
@@ -156,7 +156,7 @@ export class TypeChecker {
       const actualType = this.inferType(stmt.value);
       if (!this.typesCompatible(expectedReturnType, actualType)) {
         this.errors.push({
-          message: `函数返回类型不匹配: 期望 ${typeToString(expectedReturnType)}，但返回了 ${typeToString(actualType)}`,
+          message: `Function return type mismatch: expected ${typeToString(expectedReturnType)}, but got ${typeToString(actualType)}`,
           line: 0,
         });
       }
@@ -227,7 +227,7 @@ export class TypeChecker {
     for (const prop of stmt.properties) {
       if (seen.has(prop.name.value)) {
         this.errors.push({
-          message: `类 '${stmt.name.value}' 中重复的属性: '${prop.name.value}'`,
+          message: `Duplicate property '${prop.name.value}' in class '${stmt.name.value}'`,
           line: 0,
         });
       }
@@ -258,7 +258,7 @@ export class TypeChecker {
       const actualType = this.inferType(expr);
       if (!this.typesCompatible(expectedType, actualType)) {
         this.errors.push({
-          message: `表达式类型不匹配: 期望 ${typeToString(expectedType)}，实际为 ${typeToString(actualType)}`,
+          message: `Expression type mismatch: expected ${typeToString(expectedType)}, but got ${typeToString(actualType)}`,
           line: 0,
         });
       }
@@ -276,7 +276,7 @@ export class TypeChecker {
           const paramType = funcInfo.paramTypes[i] || { kind: 'AnyType' as const };
           if (!this.typesCompatible(paramType, argType)) {
             this.errors.push({
-              message: `函数 '${expr.callee.value}' 参数 ${i + 1} 类型不匹配: 期望 ${typeToString(paramType)}，实际为 ${typeToString(argType)}`,
+              message: `Function '${expr.callee.value}' argument ${i + 1} type mismatch: expected ${typeToString(paramType)}, but got ${typeToString(argType)}`,
               line: 0,
             });
           }
