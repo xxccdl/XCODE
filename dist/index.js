@@ -405,6 +405,10 @@ var Parser = class {
         return this.parseForStatement();
       case "CLASS" /* CLASS */:
         return this.parseClassDeclaration();
+      case "IMPORT" /* IMPORT */:
+        return this.parseImportStatement();
+      case "EXPORT" /* EXPORT */:
+        return this.parseExportStatement();
       default:
         return this.parseExpressionStatement();
     }
@@ -556,6 +560,51 @@ var Parser = class {
       }
     }
     return { kind: "ClassDeclaration", name, properties, methods };
+  }
+  // ─── Import / Export parsing ────────────────────────────────────
+  parseImportStatement() {
+    this.nextToken();
+    let symbols = null;
+    if (this.currentToken.type === "LBRACE" /* LBRACE */) {
+      symbols = [];
+      this.nextToken();
+      this.parseImportSymbolList(symbols);
+      this.expectPeek("FROM" /* FROM */);
+      this.nextToken();
+    }
+    if (this.currentToken.type !== "STRING" /* STRING */) {
+      throw new Error(`Expected string literal for import path, got ${this.currentToken.type} at line ${this.currentToken.line}`);
+    }
+    const source = this.currentToken.value;
+    return { kind: "ImportStatement", symbols, source };
+  }
+  parseImportSymbolList(symbols) {
+    while (this.currentToken.type !== "RBRACE" /* RBRACE */ && this.currentToken.type !== "EOF" /* EOF */) {
+      if (this.currentToken.type === "IDENTIFIER" /* IDENTIFIER */) {
+        symbols.push({ kind: "Identifier", value: this.currentToken.lexeme });
+      } else if (this.currentToken.type !== "COMMA" /* COMMA */) {
+        throw new Error(`Expected identifier in import list but got ${this.currentToken.type} at line ${this.currentToken.line}`);
+      }
+      this.nextToken();
+    }
+  }
+  parseExportStatement() {
+    this.nextToken();
+    let declaration;
+    switch (this.currentToken.type) {
+      case "LET" /* LET */:
+        declaration = this.parseLetStatement();
+        break;
+      case "FUNCTION" /* FUNCTION */:
+        declaration = this.parseFunctionDeclaration();
+        break;
+      case "CLASS" /* CLASS */:
+        declaration = this.parseClassDeclaration();
+        break;
+      default:
+        throw new Error(`Cannot export '${this.currentToken.type}' at line ${this.currentToken.line}`);
+    }
+    return { kind: "ExportStatement", declaration };
   }
   parseClassProperty() {
     this.nextToken();
@@ -768,8 +817,8 @@ function compileFile(filePath, cwd) {
 }
 
 // src/cli/commands/run.ts
-import { readFileSync as readFileSync2, existsSync as existsSync2 } from "fs";
-import { resolve as resolve2 } from "path";
+import { readFileSync as readFileSync3, existsSync as existsSync3 } from "fs";
+import { resolve as resolve3, dirname as dirname2 } from "path";
 
 // src/runtime/values.ts
 var XNumber = class {
@@ -885,6 +934,10 @@ var Environment = class {
     if (this.variables.has(name)) return true;
     if (this.parent) return this.parent.has(name);
     return false;
+  }
+  /** Returns entries of locally defined variables (does not walk up to parent). */
+  getLocalEntries() {
+    return this.variables.entries();
   }
 };
 
@@ -1090,7 +1143,14 @@ var Interpreter = class {
   env;
   parser;
   program;
-  constructor(source) {
+  moduleMode;
+  currentFile;
+  moduleSystem;
+  exportedSymbols = /* @__PURE__ */ new Set();
+  constructor(source, options) {
+    this.moduleMode = options?.moduleMode ?? false;
+    this.currentFile = options?.currentFile ?? null;
+    this.moduleSystem = options?.moduleSystem ?? null;
     this.parser = new Parser(source);
     this.program = this.parser.parse();
     this.globalEnv = new Environment();
@@ -1190,6 +1250,40 @@ var Interpreter = class {
         const klass = new XClass(stmt.name.value, propMap, methodMap);
         this.env.define(stmt.name.value, klass);
         return klass;
+      }
+      case "ImportStatement": {
+        if (!this.moduleSystem) {
+          throw new Error("Module system not available for import statement");
+        }
+        const modulePath = this.moduleSystem.resolvePath(stmt.source, this.currentFile || "");
+        const moduleEnv = this.moduleSystem.loadModule(stmt.source, this.currentFile || "");
+        if (stmt.symbols === null) {
+          for (const [name, value] of moduleEnv.getLocalEntries()) {
+            this.env.define(name, value);
+          }
+        } else {
+          for (const sym of stmt.symbols) {
+            try {
+              const value = moduleEnv.lookup(sym.value);
+              this.env.define(sym.value, value);
+            } catch {
+              throw new Error(`Imported symbol '${sym.value}' not found in module '${stmt.source}'`);
+            }
+          }
+        }
+        void modulePath;
+        return new XNull();
+      }
+      case "ExportStatement": {
+        const result = this.evalStatement(stmt.declaration);
+        if (stmt.declaration.kind === "LetStatement") {
+          this.exportedSymbols.add(stmt.declaration.name.value);
+        } else if (stmt.declaration.kind === "FunctionDeclaration") {
+          this.exportedSymbols.add(stmt.declaration.name.value);
+        } else if (stmt.declaration.kind === "ClassDeclaration") {
+          this.exportedSymbols.add(stmt.declaration.name.value);
+        }
+        return result;
       }
       default:
         return new XNull();
@@ -1446,18 +1540,78 @@ var Interpreter = class {
     }
     throw new Error(`Not callable: ${callee.type}`);
   }
+  /**
+   * Get the exported symbols as an Environment.
+   * Only meaningful when moduleMode is true.
+   */
+  getExports() {
+    const exportEnv = new Environment();
+    for (const symbol of this.exportedSymbols) {
+      exportEnv.define(symbol, this.globalEnv.lookup(symbol));
+    }
+    return exportEnv;
+  }
+};
+
+// src/runtime/module.ts
+import { readFileSync as readFileSync2, existsSync as existsSync2 } from "fs";
+import { resolve as resolve2, dirname } from "path";
+var ModuleSystem = class {
+  loadedModules = /* @__PURE__ */ new Map();
+  loadingStack = /* @__PURE__ */ new Set();
+  basePath;
+  constructor(basePath) {
+    this.basePath = basePath;
+  }
+  /**
+   * Load a module and return its exported environment.
+   * Handles caching and circular import detection.
+   */
+  loadModule(sourcePath, currentFile) {
+    const fullPath = this.resolvePath(sourcePath, currentFile);
+    if (this.loadingStack.has(fullPath)) {
+      throw new Error(`Circular import detected: '${sourcePath}' (resolved to '${fullPath}')`);
+    }
+    if (this.loadedModules.has(fullPath)) {
+      return this.loadedModules.get(fullPath);
+    }
+    if (!existsSync2(fullPath)) {
+      throw new Error(`Module not found: '${sourcePath}' (resolved to '${fullPath}')`);
+    }
+    this.loadingStack.add(fullPath);
+    const source = readFileSync2(fullPath, "utf-8");
+    const interpreter = new Interpreter(source, {
+      moduleMode: true,
+      currentFile: fullPath,
+      moduleSystem: this
+    });
+    interpreter.interpret();
+    this.loadingStack.delete(fullPath);
+    const exports = interpreter.getExports();
+    this.loadedModules.set(fullPath, exports);
+    return exports;
+  }
+  /**
+   * Resolve an import path relative to the current file's directory.
+   */
+  resolvePath(importPath, currentFile) {
+    const currentDir = currentFile ? dirname(currentFile) : this.basePath;
+    return resolve2(currentDir, importPath);
+  }
 };
 
 // src/cli/commands/run.ts
 function runFile(filePath, cwd) {
-  const fullPath = resolve2(cwd, filePath);
-  if (!existsSync2(fullPath)) {
+  const fullPath = resolve3(cwd, filePath);
+  if (!existsSync3(fullPath)) {
     logger.error(`File not found: ${filePath}`);
     process.exit(1);
   }
   try {
-    const source = readFileSync2(fullPath, "utf-8");
-    new Interpreter(source).interpret();
+    const source = readFileSync3(fullPath, "utf-8");
+    const basePath = dirname2(fullPath);
+    const moduleSystem = new ModuleSystem(basePath);
+    new Interpreter(source, { currentFile: fullPath, moduleSystem }).interpret();
   } catch (err) {
     logger.error(`Runtime error: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);

@@ -29,4 +29,9 @@ export class Environment {
     if (this.parent) return this.parent.has(name);
     return false;
   }
+
+  /** Returns entries of locally defined variables (does not walk up to parent). */
+  getLocalEntries(): IterableIterator<[string, RuntimeValue]> {
+    return this.variables.entries();
+  }
 }

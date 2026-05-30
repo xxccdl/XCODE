@@ -281,20 +281,11 @@ export class Parser {
     let symbols: Identifier[] | null = null;
 
     if (this.currentToken.type === TokenType.LBRACE) {
-      // Named import: import { a, b } from "path"
       symbols = [];
       this.nextToken(); // consume {
-      while (this.currentToken.type !== TokenType.RBRACE && this.currentToken.type !== TokenType.EOF) {
-        if (this.currentToken.type === TokenType.IDENTIFIER) {
-          symbols.push({ kind: 'Identifier', value: this.currentToken.lexeme });
-        } else if (this.currentToken.type !== TokenType.COMMA) {
-          throw new Error(`Expected identifier in import list but got ${this.currentToken.type} at line ${this.currentToken.line}`);
-        }
-        this.nextToken();
-      }
-      // currentToken is RBRACE
-      this.expectPeek(TokenType.FROM);
-      this.nextToken(); // consume FROM
+      this.parseImportSymbolList(symbols);
+      // currentToken is RBRACE, peekToken should be FROM
+      this.expectPeek(TokenType.FROM); // consumes FROM, now currentToken=FROM
       this.nextToken(); // advance to STRING
     }
 
@@ -305,6 +296,17 @@ export class Parser {
     const source = this.currentToken.value as string;
 
     return { kind: 'ImportStatement', symbols, source };
+  }
+
+  private parseImportSymbolList(symbols: Identifier[]): void {
+    while (this.currentToken.type !== TokenType.RBRACE && this.currentToken.type !== TokenType.EOF) {
+      if (this.currentToken.type === TokenType.IDENTIFIER) {
+        symbols.push({ kind: 'Identifier', value: this.currentToken.lexeme });
+      } else if (this.currentToken.type !== TokenType.COMMA) {
+        throw new Error(`Expected identifier in import list but got ${this.currentToken.type} at line ${this.currentToken.line}`);
+      }
+      this.nextToken();
+    }
   }
 
   private parseExportStatement(): ExportStatement {

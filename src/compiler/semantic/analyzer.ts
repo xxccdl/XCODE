@@ -5,7 +5,7 @@ import {
   Identifier, NumberLiteral, StringLiteral, BooleanLiteral, NullLiteral,
   ListLiteral, InfixExpression, PrefixExpression, CallExpression,
   AssignmentExpression, MemberExpression,
-  ClassDeclaration, NewExpression, ThisExpression,
+  ClassDeclaration, NewExpression, ThisExpression, ImportStatement, ExportStatement,
 } from '../parser/ast';
 
 export interface CompilerError {
@@ -112,6 +112,8 @@ export class TypeChecker {
       case 'ForStatement': this.checkForStatement(stmt); break;
       case 'BlockStatement': this.checkBlockStatement(stmt); break;
       case 'ClassDeclaration': this.checkClassDeclaration(stmt); break;
+      case 'ImportStatement': break; // Imports are validated at runtime
+      case 'ExportStatement': this.checkStatement(stmt.declaration); break;
     }
   }
 

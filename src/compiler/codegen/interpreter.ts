@@ -4,21 +4,35 @@ import { Program, Statement, Expression, LetStatement, ExpressionStatement,
   ForStatement, InfixExpression, PrefixExpression, CallExpression, MemberExpression,
   IndexExpression, AssignmentExpression, Identifier, NumberLiteral, StringLiteral,
   BooleanLiteral, NullLiteral, ListLiteral, ObjectLiteral, RangeExpression,
-  ClassDeclaration, NewExpression, ThisExpression,
+  ClassDeclaration, NewExpression, ThisExpression, ImportStatement, ExportStatement,
   XType } from '../parser/ast';
 import { RuntimeValue, XNumber, XString, XBoolean, XNull, XList, XObject,
   XFunction, XBuiltinFunction, XClass, XInstance, ValueType, isTruthy, valuesEqual } from '../../runtime/values';
 import { Environment } from '../../runtime/environment';
 import { registerBuiltins } from '../../runtime/builtins/index';
 import { typeToString } from '../semantic/analyzer';
+import { ModuleSystem } from '../../runtime/module';
+
+export interface InterpreterOptions {
+  moduleMode?: boolean;
+  currentFile?: string;
+  moduleSystem?: ModuleSystem;
+}
 
 export class Interpreter {
   private globalEnv: Environment;
   private env: Environment;
   private parser: Parser;
   private program: Program;
+  private moduleMode: boolean;
+  private currentFile: string | null;
+  private moduleSystem: ModuleSystem | null;
+  private exportedSymbols: Set<string> = new Set();
 
-  constructor(source: string) {
+  constructor(source: string, options?: InterpreterOptions) {
+    this.moduleMode = options?.moduleMode ?? false;
+    this.currentFile = options?.currentFile ?? null;
+    this.moduleSystem = options?.moduleSystem ?? null;
     this.parser = new Parser(source);
     this.program = this.parser.parse();
     this.globalEnv = new Environment();
@@ -122,6 +136,45 @@ export class Interpreter {
         const klass = new XClass(stmt.name.value, propMap, methodMap);
         this.env.define(stmt.name.value, klass);
         return klass;
+      }
+      case 'ImportStatement': {
+        if (!this.moduleSystem) {
+          throw new Error('Module system not available for import statement');
+        }
+        const modulePath = this.moduleSystem.resolvePath(stmt.source, this.currentFile || '');
+        const moduleEnv = this.moduleSystem.loadModule(stmt.source, this.currentFile || '');
+
+        if (stmt.symbols === null) {
+          // Wildcard import: copy all exported symbols to current environment
+          for (const [name, value] of moduleEnv.getLocalEntries()) {
+            this.env.define(name, value);
+          }
+        } else {
+          // Named import: copy only specified symbols
+          for (const sym of stmt.symbols) {
+            try {
+              const value = moduleEnv.lookup(sym.value);
+              this.env.define(sym.value, value);
+            } catch {
+              throw new Error(`Imported symbol '${sym.value}' not found in module '${stmt.source}'`);
+            }
+          }
+        }
+
+        void modulePath; // suppress unused warning for the resolved path
+        return new XNull();
+      }
+      case 'ExportStatement': {
+        const result = this.evalStatement(stmt.declaration);
+        // Mark the declaration as exported
+        if (stmt.declaration.kind === 'LetStatement') {
+          this.exportedSymbols.add(stmt.declaration.name.value);
+        } else if (stmt.declaration.kind === 'FunctionDeclaration') {
+          this.exportedSymbols.add(stmt.declaration.name.value);
+        } else if (stmt.declaration.kind === 'ClassDeclaration') {
+          this.exportedSymbols.add(stmt.declaration.name.value);
+        }
+        return result;
       }
       default: return new XNull();
     }
@@ -365,5 +418,17 @@ export class Interpreter {
       return result;
     }
     throw new Error(`Not callable: ${callee.type}`);
+  }
+
+  /**
+   * Get the exported symbols as an Environment.
+   * Only meaningful when moduleMode is true.
+   */
+  getExports(): Environment {
+    const exportEnv = new Environment();
+    for (const symbol of this.exportedSymbols) {
+      exportEnv.define(symbol, this.globalEnv.lookup(symbol));
+    }
+    return exportEnv;
   }
 }
