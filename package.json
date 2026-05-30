@@ -6,7 +6,8 @@
   "type": "module",
   "bin": {
     "xcode": "./bin/xcode.js",
-    "xpm": "./bin/xpm.js"
+    "xpm": "./bin/xpm.js",
+    "xcode-lsp": "./dist/xcode-lsp.js"
   },
   "scripts": {
     "build": "node build.mjs",
@@ -37,6 +38,9 @@
     "commander": "^13.1.0",
     "express": "^4.22.2",
     "iconv-lite": "^0.7.2",
-    "tar": "^7.5.15"
+    "tar": "^7.5.15",
+    "vscode-languageclient": "^9.0.0",
+    "vscode-languageserver": "^9.0.0",
+    "vscode-languageserver-textdocument": "^1.0.0"
   }
 }

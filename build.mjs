@@ -45,4 +45,19 @@ await esbuild.build({
   external: ['express', 'tar'],
 });
 
-console.log('Build complete: dist/index.js, dist/xpm.js, dist/xpm-server.js');
+await esbuild.build({
+  entryPoints: ['src/xcode-lsp/cli.ts'],
+  bundle: true,
+  platform: 'node',
+  target: 'node22',
+  outfile: 'dist/xcode-lsp.js',
+  format: 'esm',
+  sourcemap: true,
+  charset: 'utf8',
+  external: [],
+  banner: {
+    js: '#!/usr/bin/env node',
+  },
+});
+
+console.log('Build complete: dist/index.js, dist/xpm.js, dist/xpm-server.js, dist/xcode-lsp.js');

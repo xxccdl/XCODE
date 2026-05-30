@@ -1,0 +1,145 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "XCODE",
+  "scopeName": "source.xcode",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#builtins"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#identifiers"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.xcode",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.line.double-slash.xcode",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.xcode",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.xcode",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.xcode",
+          "match": "\\b\\d+\\.\\d+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.xcode",
+          "match": "\\b\\d+\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.xcode",
+          "match": "\\b(let|function|if|else|while|for|in|return|class|new|this|import|from|export)\\b"
+        },
+        {
+          "name": "constant.language.boolean.xcode",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.null.xcode",
+          "match": "\\b(null)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.xcode",
+          "match": "\\b(Number|String|Boolean|List|Null|Any)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.xcode",
+          "match": "\\b(print|input)\\b"
+        },
+        {
+          "name": "support.function.module.xcode",
+          "match": "\\b(math\\.(abs|round|random|sqrt|sin|cos|tan|floor|ceil|max|min|pow)|string\\.(length|upper|lower|trim|split|join|replace|substring|startsWith|endsWith|indexOf)|list\\.(length|push|pop|sort|reverse|shift|unshift|slice|indexOf)|time\\.(now|formatDate)|json\\.(parse|stringify)|system\\.(exit))\\b"
+        },
+        {
+          "name": "support.module.xcode",
+          "match": "\\b(math|string|list|time|json|system)\\b(?=\\.)"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.xcode",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.comparison.xcode",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.arithmetic.xcode",
+          "match": "\\+|\\-|\\*|/|%"
+        },
+        {
+          "name": "keyword.operator.logical.xcode",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.accessor.xcode",
+          "match": "\\."
+        },
+        {
+          "name": "keyword.operator.arrow.xcode",
+          "match": "=>"
+        }
+      ]
+    },
+    "identifiers": {
+      "patterns": [
+        {
+          "name": "entity.name.function.xcode",
+          "match": "\\b([a-zA-Z_]\\w*)\\s*(?=\\()"
+        }
+      ]
+    }
+  }
+}

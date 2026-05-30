@@ -1,0 +1,22 @@
+{
+  "name": "xcode-lang",
+  "displayName": "XCODE Language Support",
+  "description": "Syntax highlighting and IntelliSense for XCODE programming language",
+  "version": "0.1.0",
+  "publisher": "xcode",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{
+      "id": "xcode",
+      "aliases": ["XCODE", "xcode"],
+      "extensions": [".xc"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "xcode",
+      "scopeName": "source.xcode",
+      "path": "./syntaxes/xcode.tmLanguage.json"
+    }]
+  }
+}
