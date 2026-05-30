@@ -1145,6 +1145,164 @@ function typeToString(t) {
   }
 }
 
+// src/compiler/optimizer/optimizer.ts
+var Optimizer = class {
+  changes = 0;
+  optimize(program) {
+    this.changes = 0;
+    const body = program.body.map((s) => this.optimizeStatement(s)).filter((s) => s !== null);
+    return { kind: "Program", body };
+  }
+  getChanges() {
+    return this.changes;
+  }
+  optimizeStatement(stmt) {
+    switch (stmt.kind) {
+      case "LetStatement": {
+        stmt.value = this.optimizeExpression(stmt.value);
+        return stmt;
+      }
+      case "ExpressionStatement": {
+        stmt.expression = this.optimizeExpression(stmt.expression);
+        return stmt;
+      }
+      case "IfStatement": {
+        const condition = this.optimizeExpression(stmt.condition);
+        if (condition.kind === "BooleanLiteral") {
+          this.changes++;
+          if (condition.value) {
+            const body = stmt.consequence.map((s) => this.optimizeStatement(s)).filter((s) => s !== null);
+            return { kind: "BlockStatement", body };
+          } else if (stmt.alternative) {
+            const body = stmt.alternative.map((s) => this.optimizeStatement(s)).filter((s) => s !== null);
+            return { kind: "BlockStatement", body };
+          }
+          return null;
+        }
+        stmt.condition = condition;
+        stmt.consequence = stmt.consequence.map((s) => this.optimizeStatement(s)).filter((s) => s !== null);
+        if (stmt.alternative) {
+          stmt.alternative = stmt.alternative.map((s) => this.optimizeStatement(s)).filter((s) => s !== null);
+        }
+        return stmt;
+      }
+      case "WhileStatement": {
+        const condition = this.optimizeExpression(stmt.condition);
+        if (condition.kind === "BooleanLiteral" && !condition.value) {
+          this.changes++;
+          return null;
+        }
+        stmt.condition = condition;
+        stmt.body = stmt.body.map((s) => this.optimizeStatement(s)).filter((s) => s !== null);
+        return stmt;
+      }
+      case "FunctionDeclaration": {
+        stmt.body = stmt.body.map((s) => this.optimizeStatement(s)).filter((s) => s !== null);
+        return stmt;
+      }
+      case "ReturnStatement": {
+        if (stmt.value) {
+          stmt.value = this.optimizeExpression(stmt.value);
+        }
+        return stmt;
+      }
+      default:
+        return stmt;
+    }
+  }
+  optimizeExpression(expr) {
+    switch (expr.kind) {
+      case "InfixExpression": {
+        const left = this.optimizeExpression(expr.left);
+        const right = this.optimizeExpression(expr.right);
+        if (left.kind === "NumberLiteral" && right.kind === "NumberLiteral") {
+          this.changes++;
+          const lv = left.value;
+          const rv = right.value;
+          switch (expr.operator) {
+            case "+":
+              return { kind: "NumberLiteral", value: lv + rv };
+            case "-":
+              return { kind: "NumberLiteral", value: lv - rv };
+            case "*":
+              return { kind: "NumberLiteral", value: lv * rv };
+            case "/":
+              return { kind: "NumberLiteral", value: lv / rv };
+            case "%":
+              return { kind: "NumberLiteral", value: lv % rv };
+            case ">":
+              return { kind: "BooleanLiteral", value: lv > rv };
+            case "<":
+              return { kind: "BooleanLiteral", value: lv < rv };
+            case ">=":
+              return { kind: "BooleanLiteral", value: lv >= rv };
+            case "<=":
+              return { kind: "BooleanLiteral", value: lv <= rv };
+            case "==":
+              return { kind: "BooleanLiteral", value: lv === rv };
+            case "!=":
+              return { kind: "BooleanLiteral", value: lv !== rv };
+          }
+        }
+        if (left.kind === "StringLiteral" && right.kind === "StringLiteral" && expr.operator === "+") {
+          this.changes++;
+          return { kind: "StringLiteral", value: left.value + right.value };
+        }
+        if (left.kind === "BooleanLiteral" && right.kind === "BooleanLiteral") {
+          this.changes++;
+          if (expr.operator === "&&") return { kind: "BooleanLiteral", value: left.value && right.value };
+          if (expr.operator === "||") return { kind: "BooleanLiteral", value: left.value || right.value };
+        }
+        if (expr.operator === "&&" && left.kind === "BooleanLiteral" && left.value) {
+          this.changes++;
+          return right;
+        }
+        if (expr.operator === "&&" && left.kind === "BooleanLiteral" && !left.value) {
+          this.changes++;
+          return { kind: "BooleanLiteral", value: false };
+        }
+        if (expr.operator === "||" && left.kind === "BooleanLiteral" && left.value) {
+          this.changes++;
+          return { kind: "BooleanLiteral", value: true };
+        }
+        if (expr.operator === "||" && left.kind === "BooleanLiteral" && !left.value) {
+          this.changes++;
+          return right;
+        }
+        expr.left = left;
+        expr.right = right;
+        return expr;
+      }
+      case "PrefixExpression": {
+        expr.right = this.optimizeExpression(expr.right);
+        if (expr.right.kind === "NumberLiteral" && expr.operator === "-") {
+          this.changes++;
+          return { kind: "NumberLiteral", value: -expr.right.value };
+        }
+        if (expr.right.kind === "BooleanLiteral" && expr.operator === "!") {
+          this.changes++;
+          return { kind: "BooleanLiteral", value: !expr.right.value };
+        }
+        return expr;
+      }
+      case "CallExpression": {
+        expr.args = expr.args.map((a) => this.optimizeExpression(a));
+        return expr;
+      }
+      case "ListLiteral": {
+        expr.elements = expr.elements.map((e) => this.optimizeExpression(e));
+        return expr;
+      }
+      case "AssignmentExpression": {
+        expr.value = this.optimizeExpression(expr.value);
+        return expr;
+      }
+      default:
+        return expr;
+    }
+  }
+};
+
 // src/compiler/codegen/interpreter.ts
 var Interpreter = class {
   globalEnv;
@@ -1161,6 +1319,10 @@ var Interpreter = class {
     this.moduleSystem = options?.moduleSystem ?? null;
     this.parser = new Parser(source);
     this.program = this.parser.parse();
+    if (options?.optimize !== false) {
+      const optimizer = new Optimizer();
+      this.program = optimizer.optimize(this.program);
+    }
     this.globalEnv = new Environment();
     this.env = this.globalEnv;
     registerBuiltins(this.globalEnv);
@@ -1191,6 +1353,8 @@ var Interpreter = class {
       }
       case "ExpressionStatement":
         return this.evalExpression(stmt.expression);
+      case "BlockStatement":
+        return this.evalBlock(stmt.body);
       case "FunctionDeclaration": {
         const fn = new XFunction(stmt.name.value, stmt.params.map((p) => p.value), stmt.body, this.env);
         this.env.define(stmt.name.value, fn);
@@ -1688,6 +1852,21 @@ function startRepl() {
   });
 }
 
+// src/cli/commands/install.ts
+import { execSync } from "child_process";
+import { resolve as resolve4 } from "path";
+import { fileURLToPath } from "url";
+import { dirname as dirname3 } from "path";
+var __filename = fileURLToPath(import.meta.url);
+var __dirname = dirname3(__filename);
+function installPackage(pkg, cwd) {
+  const xpmPath = resolve4(__dirname, "..", "..", "..", "dist", "xpm.js");
+  execSync(`node "${xpmPath}" install ${pkg}`, {
+    cwd,
+    stdio: "inherit"
+  });
+}
+
 // src/cli/index.ts
 function createCLI() {
   const program = new Command();
@@ -1696,6 +1875,7 @@ function createCLI() {
   program.command("compile <file>").description("Compile an XCODE source file").action((file) => compileFile(file, process.cwd()));
   program.command("run <file>").description("Run an XCODE source file").action((file) => runFile(file, process.cwd()));
   program.command("repl").description("Start interactive REPL shell").action(() => startRepl());
+  program.command("install <package>").description("Install a package").action((pkg) => installPackage(pkg, process.cwd()));
   return program;
 }
 
@@ -1703,8 +1883,8 @@ function createCLI() {
 async function main() {
   if (process.platform === "win32") {
     try {
-      const { execSync } = await import("child_process");
-      execSync("chcp 936", { stdio: "ignore" });
+      const { execSync: execSync2 } = await import("child_process");
+      execSync2("chcp 936", { stdio: "ignore" });
     } catch {
     }
   }

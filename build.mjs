@@ -18,4 +18,31 @@ await esbuild.build({
   },
 });
 
-console.log('Build complete: dist/index.js');
+await esbuild.build({
+  entryPoints: ['src/xpm/index.ts'],
+  bundle: true,
+  platform: 'node',
+  target: 'node22',
+  outfile: 'dist/xpm.js',
+  format: 'esm',
+  sourcemap: true,
+  charset: 'utf8',
+  external: ['commander', 'chalk', 'express', 'tar'],
+  banner: {
+    js: '#!/usr/bin/env node',
+  },
+});
+
+await esbuild.build({
+  entryPoints: ['src/xpm/server-entry.ts'],
+  bundle: true,
+  platform: 'node',
+  target: 'node22',
+  outfile: 'dist/xpm-server.js',
+  format: 'esm',
+  sourcemap: true,
+  charset: 'utf8',
+  external: ['express', 'tar'],
+});
+
+console.log('Build complete: dist/index.js, dist/xpm.js, dist/xpm-server.js');

@@ -5,12 +5,14 @@
   "main": "dist/index.js",
   "type": "module",
   "bin": {
-    "xcode": "./bin/xcode.js"
+    "xcode": "./bin/xcode.js",
+    "xpm": "./bin/xpm.js"
   },
   "scripts": {
     "build": "node build.mjs",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
+    "registry": "node dist/xpm-server.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
@@ -23,6 +25,7 @@
   ],
   "license": "MIT",
   "devDependencies": {
+    "@types/express": "^5.0.6",
     "@types/iconv-lite": "^0.0.1",
     "@types/node": "^22.0.0",
     "esbuild": "^0.25.0",
@@ -32,6 +35,8 @@
   "dependencies": {
     "chalk": "^5.4.0",
     "commander": "^13.1.0",
-    "iconv-lite": "^0.7.2"
+    "express": "^4.22.2",
+    "iconv-lite": "^0.7.2",
+    "tar": "^7.5.15"
   }
 }

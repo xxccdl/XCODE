@@ -3,6 +3,7 @@ import { initProject } from './commands/init';
 import { compileFile } from './commands/compile';
 import { runFile } from './commands/run';
 import { startRepl } from './commands/repl';
+import { installPackage } from './commands/install';
 
 export function createCLI(): Command {
   const program = new Command();
@@ -15,5 +16,7 @@ export function createCLI(): Command {
     .action((file: string) => runFile(file, process.cwd()));
   program.command('repl').description('Start interactive REPL shell')
     .action(() => startRepl());
+  program.command('install <package>').description('Install a package')
+    .action((pkg: string) => installPackage(pkg, process.cwd()));
   return program;
 }
